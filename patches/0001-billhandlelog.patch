@@ -1,0 +1,1806 @@
+diff --git a/Controllers/ApprovalFlow_S03Controller.cs b/Controllers/ApprovalFlow_S03Controller.cs
+index 17f33bb..90f3042 100644
+--- a/Controllers/ApprovalFlow_S03Controller.cs
++++ b/Controllers/ApprovalFlow_S03Controller.cs
+@@ -6,6 +6,7 @@ using System.Data.SqlClient;
+ using System.Linq;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -569,7 +570,10 @@ ORDER BY BorrowDate DESC, BorrowNO DESC;", new { cid = storeId });
+ 
+             // 設定 debugInfo
+             debugInfo = string.Join("; ", debugList);
+-            
++
++            BillHandleLog.Write(comp, BillHandleLog.BillBorrow, borrowNo,
++                BillHandleLog.ActMake, loginId, makerName, "S03");
++
+             return borrowNo;
+             }
+             finally
+diff --git a/Controllers/AssetMgmt_LoanController.cs b/Controllers/AssetMgmt_LoanController.cs
+index 4f0f7dc..3793901 100644
+--- a/Controllers/AssetMgmt_LoanController.cs
++++ b/Controllers/AssetMgmt_LoanController.cs
+@@ -5,6 +5,7 @@ using System.Data.SqlClient;
+ using System.Linq;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -200,6 +201,13 @@ namespace HiyasuAPI.Controllers
+                     if (affectedMain <= 0) return Ok(new { ok = false, msg = "Main update failed" });
+                     const string sqlSub = "UPDATE dbo.stkBorrowSub SET HasCheck = 1 WHERE BorrowNO = @billNo";
+                     int affectedSub = conn.Execute(sqlSub, new { billNo = req.BillNo });
++
++                    // 完成借出＝同時完成借出與覆核（stkBorrowMain.UDef1 + Permitter/HasCheck）
++                    BillHandleLog.Write(req.Comp, BillHandleLog.BillBorrow, req.BillNo,
++                        BillHandleLog.ActLoan, req.UserId, req.UserName, "B0601");
++                    BillHandleLog.Write(req.Comp, BillHandleLog.BillBorrow, req.BillNo,
++                        BillHandleLog.ActCheck, req.UserId, req.UserName, "B0601");
++
+                     return Ok(new { ok = true, msg = "SignOff success", mainUpdated = affectedMain, subUpdated = affectedSub, stockUpdated = stockUpdated });
+                 }
+             }
+diff --git a/Controllers/AssetMgmt_ReturnController.cs b/Controllers/AssetMgmt_ReturnController.cs
+index d082129..f861bb8 100644
+--- a/Controllers/AssetMgmt_ReturnController.cs
++++ b/Controllers/AssetMgmt_ReturnController.cs
+@@ -6,6 +6,7 @@ using System.Data.SqlClient;
+ using System.Linq;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -288,6 +289,12 @@ GROUP BY ProdID, WareHouseID";
+ 
+                         tran.Commit();
+ 
++                        // 完成還回＝同時完成還回與覆核（stkReturnMain.UDef1 + Permitter/HasCheck）
++                        BillHandleLog.Write(req.Comp, BillHandleLog.BillReturn, req.BillNo,
++                            BillHandleLog.ActGiveBack, req.UserId, req.UserName, "B0602");
++                        BillHandleLog.Write(req.Comp, BillHandleLog.BillReturn, req.BillNo,
++                            BillHandleLog.ActCheck, req.UserId, req.UserName, "B0602");
++
+                         string recalcMode = "none";
+                         string recalcName = "";
+                         try
+diff --git a/Controllers/AssetReturnController.cs b/Controllers/AssetReturnController.cs
+index 5a576cd..7fc97d2 100644
+--- a/Controllers/AssetReturnController.cs
++++ b/Controllers/AssetReturnController.cs
+@@ -9,6 +9,7 @@ using System.Text;
+ using System.Web.Http;
+ using System.Web.Script.Serialization;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -464,6 +465,9 @@ WHERE BorrowNO = @BorrowNO AND RowNo = @RowNo;",
+                             new { Qty = item.Quantity, item.BorrowNO, item.RowNo });
+                     }
+ 
++                    BillHandleLog.Write(req.CompCode, BillHandleLog.BillReturn, returnNo,
++                        BillHandleLog.ActMake, req.PersonId, makerName, "B0602");
++
+                     return JsonOk(new { ok = true, ReturnNO = returnNo });
+                 }
+             }
+diff --git a/Controllers/DomesticOrderController.cs b/Controllers/DomesticOrderController.cs
+index a42680e..8470df1 100644
+--- a/Controllers/DomesticOrderController.cs
++++ b/Controllers/DomesticOrderController.cs
+@@ -9,6 +9,7 @@ using System.Text;
+ using System.Text.RegularExpressions;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -603,6 +604,8 @@ ORDER BY S.RowNO;";
+                 var pid = NormalizePersonId(req.LoginUser);
+                 if (!HasO01CheckAuth(pid)) return Unauthorized();
+ 
++                string permitterName = "";
++
+                 using (var conn = new SqlConnection(GetChiConnectionString(req.Comp)))
+                 {
+                     conn.Open();
+@@ -613,6 +616,7 @@ ORDER BY S.RowNO;";
+                             const string sqlFindName = @"
+ SELECT TOP 1 PersonName FROM comPerson WITH(NOLOCK) WHERE PersonID = @PersonID;";
+                             var personName = conn.QueryFirstOrDefault<string>(sqlFindName, new { PersonID = pid }, tran) ?? "";
++                            permitterName = personName;
+ 
+                             const string sqlMain = @"
+ UPDATE ordBillMain
+@@ -634,6 +638,9 @@ UPDATE ordBillSub SET HasCheck = 1 WHERE BillNO = @BillNO AND Flag = 4;";
+                     }
+                 }
+ 
++                BillHandleLog.Write(req.Comp, BillHandleLog.BillPurchase, req.BillNo,
++                    BillHandleLog.ActCheck, pid, permitterName, "C01");
++
+                 return Ok(new { ok = true, billNo = req.BillNo });
+             }
+             catch (Exception ex)
+diff --git a/Controllers/HistoryOrderController.cs b/Controllers/HistoryOrderController.cs
+index 67989b1..173338b 100644
+--- a/Controllers/HistoryOrderController.cs
++++ b/Controllers/HistoryOrderController.cs
+@@ -1329,6 +1329,9 @@ WHERE BillNO = @BillNO;
+                 {
+                 }
+ 
++                BillHandleLog.Write(req.Comp, BillHandleLog.BillPurchase, req.BillNo,
++                    BillHandleLog.ActCheck, pid, personNameOut, "A07");
++
+                 return Ok(new { ok = true, billNo = req.BillNo });
+             }
+             catch (Exception ex)
+diff --git a/Controllers/ImportOrderController.cs b/Controllers/ImportOrderController.cs
+index 475227f..99938b3 100644
+--- a/Controllers/ImportOrderController.cs
++++ b/Controllers/ImportOrderController.cs
+@@ -9,6 +9,7 @@ using System.Text;
+ using System.Text.RegularExpressions;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -604,6 +605,8 @@ ORDER BY S.SerNo;";
+                 var pid = NormalizePersonId(req.LoginUser);
+                 if (!HasO01CheckAuth(pid)) return Unauthorized();
+ 
++                string permitterName = "";
++
+                 using (var conn = new SqlConnection(GetChiConnectionString(req.Comp)))
+                 {
+                     conn.Open();
+@@ -615,6 +618,8 @@ ORDER BY S.SerNo;";
+ SELECT TOP 1 PersonName FROM comPerson WITH(NOLOCK) WHERE PersonID = @PersonID;";
+                             var personName = conn.QueryFirstOrDefault<string>(sqlFindName, new { PersonID = pid }, tran) ?? "";
+ 
++                            permitterName = personName;
++
+                             const string sqlMain = @"
+ UPDATE impPurchaseMain
+ SET HasCheck = 1, PermitterID = @PermitterID, Permitter = @Permitter
+@@ -635,6 +640,9 @@ UPDATE impPurchaseSub SET HasCheck = 1 WHERE PurchaseNo = @BillNO AND Flag = 0;"
+                     }
+                 }
+ 
++                BillHandleLog.Write(req.Comp, BillHandleLog.BillImport, req.BillNo,
++                    BillHandleLog.ActCheck, pid, permitterName, "C01");
++
+                 return Ok(new { ok = true, billNo = req.BillNo });
+             }
+             catch (Exception ex)
+diff --git a/Controllers/ImportPurchaseController.cs b/Controllers/ImportPurchaseController.cs
+index d6820fe..c2b8c8f 100644
+--- a/Controllers/ImportPurchaseController.cs
++++ b/Controllers/ImportPurchaseController.cs
+@@ -7,6 +7,7 @@ using System.Linq;
+ using System.Collections.Concurrent;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -1759,6 +1760,12 @@ VALUES
+                     }
+                 }
+ 
++                foreach (var no in billNos)
++                {
++                    BillHandleLog.Write(comp, BillHandleLog.BillImport, no,
++                        BillHandleLog.ActMake, loginId, makerName, "C0102");
++                }
++
+                 return Json(new { success = true, billNos, voucherNos, voucherErrors });
+             }
+             catch (Exception ex)
+@@ -2183,6 +2190,10 @@ VALUES
+                         }
+ 
+                         tran.Commit();
++
++                        BillHandleLog.Write(comp, BillHandleLog.BillOrder, billNo,
++                            BillHandleLog.ActMake, loginId, makerName, "C0102");
++
+                         return billNo;
+                     }
+                     catch
+diff --git a/Controllers/LocalPurchaseController.cs b/Controllers/LocalPurchaseController.cs
+index 35eebd3..7d05938 100644
+--- a/Controllers/LocalPurchaseController.cs
++++ b/Controllers/LocalPurchaseController.cs
+@@ -7,6 +7,7 @@ using System.Linq;
+ using System.Collections.Concurrent;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -1741,6 +1742,12 @@ VALUES
+                     }
+                 }
+ 
++                foreach (var no in billNos)
++                {
++                    BillHandleLog.Write(comp, BillHandleLog.BillPurchase, no,
++                        BillHandleLog.ActMake, loginId, makerName, "C0101");
++                }
++
+                 return Json(new { success = true, billNos });
+             }
+             catch (Exception ex)
+diff --git a/Controllers/OrderSubmitController.cs b/Controllers/OrderSubmitController.cs
+index 57cce85..8deef77 100644
+--- a/Controllers/OrderSubmitController.cs
++++ b/Controllers/OrderSubmitController.cs
+@@ -6,6 +6,7 @@ using System.Linq;
+ using System.Web;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -920,6 +921,9 @@ VALUES
+ 
+                 TryInsertShippingStatusLog(cmsConnStr, billNo, req.Remark);
+ 
++                BillHandleLog.Write(req.CompCode, BillHandleLog.BillOrder, billNo,
++                    BillHandleLog.ActSubmit, loginUserId, makerName, "A06");
++
+                 // 回傳 BillNO / billNo
+                 return Ok(new { ok = true, BillNO = billNo, billNo = billNo });
+             }
+@@ -1146,6 +1150,9 @@ INSERT INTO dbo.stkBorrowSub (
+                         });
+                     }
+ 
++                    BillHandleLog.Write(req.CompCode, BillHandleLog.BillBorrow, borrowNo,
++                        BillHandleLog.ActMake, makerId, makerName, "A06");
++
+                     return Ok(new { ok = true, BorrowNO = borrowNo, msg = "借出憑單已建立" });
+                 }
+             }
+diff --git a/Controllers/OutboundCheckController.cs b/Controllers/OutboundCheckController.cs
+index cc41ea6..2a20075 100644
+--- a/Controllers/OutboundCheckController.cs
++++ b/Controllers/OutboundCheckController.cs
+@@ -5,6 +5,7 @@ using System.Data.SqlClient;
+ using System.Linq;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -366,6 +367,9 @@ SET Detail = @val
+ WHERE BillNO = @billNo AND RowNO = @rowNo AND Flag = 2;";
+                         var val = "1," + (req.UserName ?? "").Trim();
+                         int affected = conn.Execute(sqlUpdate, new { billNo = req.BillNo, rowNo = req.RowNo, val });
++                        if (affected > 0)
++                            BillHandleLog.Write(req.Comp, BillHandleLog.BillOrder, req.BillNo,
++                                BillHandleLog.ActInspect, null, req.UserName, "B0102", req.RowNo);
+                         return Ok(new { ok = affected > 0, msg = affected > 0 ? "驗收確認成功" : "找不到明細或更新失敗" });
+                     }
+ 
+@@ -377,6 +381,9 @@ SET ordBillSubDetail = @val
+ WHERE BillNO = @billNo AND RowNO = @rowNo AND Flag = 2;";
+                         var val = "1," + (req.UserName ?? "").Trim();
+                         int affected = conn.Execute(sqlUpdate, new { billNo = req.BillNo, rowNo = req.RowNo, val });
++                        if (affected > 0)
++                            BillHandleLog.Write(req.Comp, BillHandleLog.BillOrder, req.BillNo,
++                                BillHandleLog.ActInspect, null, req.UserName, "B0102", req.RowNo);
+                         return Ok(new { ok = affected > 0, msg = affected > 0 ? "驗收確認成功" : "找不到明細或更新失敗" });
+                     }
+ 
+@@ -387,6 +394,9 @@ UPDATE dbo.ordBillSub
+ SET UserDef1 = @userName
+ WHERE BillNO = @billNo AND RowNO = @rowNo AND Flag = 2;";
+                         int affected = conn.Execute(sqlUpdate, new { billNo = req.BillNo, rowNo = req.RowNo, userName = req.UserName });
++                        if (affected > 0)
++                            BillHandleLog.Write(req.Comp, BillHandleLog.BillOrder, req.BillNo,
++                                BillHandleLog.ActInspect, null, req.UserName, "B0102", req.RowNo);
+                         return Ok(new { ok = affected > 0, msg = affected > 0 ? "驗收確認成功" : "找不到明細或更新失敗" });
+                     }
+ 
+@@ -588,6 +598,8 @@ WHERE BillNO = @billNo AND Flag = 2;";
+                     if (affected > 0)
+                     {
+                         TryInsertShippingStatusLog(cmsConnStr, req.BillNo, signName);
++                        BillHandleLog.Write(req.Comp, BillHandleLog.BillOrder, req.BillNo,
++                            BillHandleLog.ActInspect, null, signName, "B0102");
+                         return Ok(new { ok = true, msg = "簽回成功" });
+                     }
+                     return Ok(new { ok = false, msg = "找不到單據或更新失敗" });
+diff --git a/Controllers/Purchas_InspectionController.cs b/Controllers/Purchas_InspectionController.cs
+index 3129079..744a6eb 100644
+--- a/Controllers/Purchas_InspectionController.cs
++++ b/Controllers/Purchas_InspectionController.cs
+@@ -5,6 +5,7 @@ using System.Data.SqlClient;
+ using System.Linq;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -379,6 +380,10 @@ SET Detail = @val
+ WHERE BillNO=@billNo AND RowNO=@rowNo AND Flag=4;";
+                         var val = req.Qty == 0 ? "" : (req.Qty.ToString() + "," + (req.UserName ?? "").Trim());
+                         int affected = conn.Execute(sqlUpdate, new { billNo = req.BillNo, rowNo = req.RowNo, val });
++                        // Qty=0 是「清除清點紀錄」，不算一次處理
++                        if (affected > 0 && req.Qty != 0)
++                            BillHandleLog.Write(req.Comp, BillHandleLog.BillPurchase, req.BillNo,
++                                BillHandleLog.ActCount, null, req.UserName, "B0202", req.RowNo, req.Qty);
+                         return Ok(new { ok = affected > 0, msg = affected > 0 ? (req.Qty == 0 ? "已清除清點紀錄" : "清點已回寫") : "找不到明細或更新失敗" });
+                     }
+ 
+@@ -390,6 +395,10 @@ SET ordBillSubDetail = @val
+ WHERE BillNO=@billNo AND RowNO=@rowNo AND Flag=4;";
+                         var val = req.Qty == 0 ? "" : (req.Qty.ToString() + "," + (req.UserName ?? "").Trim());
+                         int affected = conn.Execute(sqlUpdate, new { billNo = req.BillNo, rowNo = req.RowNo, val });
++                        // Qty=0 是「清除清點紀錄」，不算一次處理
++                        if (affected > 0 && req.Qty != 0)
++                            BillHandleLog.Write(req.Comp, BillHandleLog.BillPurchase, req.BillNo,
++                                BillHandleLog.ActCount, null, req.UserName, "B0202", req.RowNo, req.Qty);
+                         return Ok(new { ok = affected > 0, msg = affected > 0 ? (req.Qty == 0 ? "已清除清點紀錄" : "清點已回寫") : "找不到明細或更新失敗" });
+                     }
+ 
+@@ -401,6 +410,10 @@ SET UserDef1 = @userName
+ WHERE BillNO=@billNo AND RowNO=@rowNo AND Flag=4;";
+                         var userName = req.Qty == 0 ? "" : req.UserName;
+                         int affected = conn.Execute(sqlUpdate, new { billNo = req.BillNo, rowNo = req.RowNo, userName });
++                        // Qty=0 是「清除清點紀錄」，不算一次處理
++                        if (affected > 0 && req.Qty != 0)
++                            BillHandleLog.Write(req.Comp, BillHandleLog.BillPurchase, req.BillNo,
++                                BillHandleLog.ActCount, null, req.UserName, "B0202", req.RowNo, req.Qty);
+                         return Ok(new { ok = affected > 0, msg = affected > 0 ? (req.Qty == 0 ? "已清除清點紀錄" : "清點已回寫") : "找不到明細或更新失敗" });
+                     }
+ 
+@@ -529,6 +542,8 @@ WHERE BillNO = @billNo AND Flag = 4;";
+                     if (affected > 0)
+                     {
+                         TryInsertInspectionStatusLog(cmsConnStr, req.BillNo, signName);
++                        BillHandleLog.Write(req.Comp, BillHandleLog.BillPurchase, req.BillNo,
++                            BillHandleLog.ActCount, null, signName, "B0202");
+                         return Ok(new { ok = true, msg = "簽回成功" });
+                     }
+                     return Ok(new { ok = false, msg = "找不到單據或更新失敗" });
+diff --git a/Controllers/Purchas_ReceivingController.cs b/Controllers/Purchas_ReceivingController.cs
+index 843b807..6977b31 100644
+--- a/Controllers/Purchas_ReceivingController.cs
++++ b/Controllers/Purchas_ReceivingController.cs
+@@ -7,6 +7,7 @@ using System.Net.Sockets;
+ using System.Text;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -552,6 +553,8 @@ WHERE BillNO = @billNo AND Flag = 4;
+                     if (affected > 0)
+                     {
+                         TryInsertShippingStatusLogOnSignOff(cmsConnStr, req.BillNo, req.UserName);
++                        BillHandleLog.Write(req.Comp, BillHandleLog.BillPurchase, req.BillNo,
++                            BillHandleLog.ActReceive, null, req.UserName, "B0201");
+                         return Ok(new { ok = true, msg = "簽回成功" });
+                     }
+                     else
+@@ -800,6 +803,9 @@ WHERE BillNO = @billNo AND RowNO = @rowNo AND Flag = 4;
+ 
+                     if (affected > 0)
+                     {
++                        BillHandleLog.Write(req.Comp, BillHandleLog.BillPurchase, req.BillNo,
++                            BillHandleLog.ActReceive, null, req.UserName, "B0201", req.RowNo, req.PickingQty);
++
+                         int unpickedQty = orderQtyInt - newPickedQty;
+                         return Ok(new
+                         {
+diff --git a/Controllers/Purchas_ReturnController.cs b/Controllers/Purchas_ReturnController.cs
+index 6fd4b20..f69ed48 100644
+--- a/Controllers/Purchas_ReturnController.cs
++++ b/Controllers/Purchas_ReturnController.cs
+@@ -5,6 +5,7 @@ using System.Data.SqlClient;
+ using System.Linq;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -954,6 +955,13 @@ WHERE ProdID=@pid AND ISNULL([{waWareCol}],'')=@wid;";
+                         catch { }
+ 
+                         tran.Commit();
++
++                        // 國內退貨建單即覆核（stkBillMain 同時寫入 Maker 與 Permitter）
++                        BillHandleLog.Write(comp, BillHandleLog.BillStock, billNo,
++                            BillHandleLog.ActMake, loginId, makerName, "B0204");
++                        BillHandleLog.Write(comp, BillHandleLog.BillStock, billNo,
++                            BillHandleLog.ActCheck, loginId, makerName, "B0204");
++
+                         return Ok(new { ok = true, build = BuildTag, billNo });
+                     }
+                 }
+diff --git a/Controllers/SalesReturnController.cs b/Controllers/SalesReturnController.cs
+index d93acb7..7aa57ec 100644
+--- a/Controllers/SalesReturnController.cs
++++ b/Controllers/SalesReturnController.cs
+@@ -8,6 +8,7 @@ using System.Linq;
+ using System.Threading.Tasks;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -1227,6 +1228,13 @@ WHERE ProdID=@pid AND ISNULL([{waWareCol}],'')=@wid;";
+                         catch { /* ignore */ }
+ 
+                         tran.Commit();
++
++                        // 銷貨退回建單即覆核（stkBillMain 同時寫入 Maker 與 Permitter）
++                        BillHandleLog.Write(comp, BillHandleLog.BillStock, billNo,
++                            BillHandleLog.ActMake, loginId, makerName, "B0103");
++                        BillHandleLog.Write(comp, BillHandleLog.BillStock, billNo,
++                            BillHandleLog.ActCheck, loginId, makerName, "B0103");
++
+                         return Ok(new { ok = true, build = BuildTag, billNo });
+                     }
+                 }
+diff --git a/Controllers/Shipment_PickingController.cs b/Controllers/Shipment_PickingController.cs
+index 9739533..25b43f7 100644
+--- a/Controllers/Shipment_PickingController.cs
++++ b/Controllers/Shipment_PickingController.cs
+@@ -6,6 +6,7 @@ using System.Linq;
+ using System.Threading.Tasks;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -603,6 +604,8 @@ WHERE BillNO = @billNo AND Flag = 2;
+                     if (affected > 0)
+                     {
+                         TryInsertShippingStatusLogOnSignOff(cmsConnStr, req.BillNo, req.UserName);
++                        BillHandleLog.Write(req.Comp, BillHandleLog.BillOrder, req.BillNo,
++                            BillHandleLog.ActPick, null, req.UserName, "B0101");
+                         return Ok(new { ok = true, msg = "簽回成功" });
+                     }
+                     else
+@@ -864,6 +867,9 @@ WHERE BillNO = @billNo AND RowNO = @rowNo AND Flag = 2;
+ 
+                     if (affected > 0)
+                     {
++                        BillHandleLog.Write(req.Comp, BillHandleLog.BillOrder, req.BillNo,
++                            BillHandleLog.ActPick, null, req.UserName, "B0101", req.RowNo, req.PickingQty);
++
+                         int unpickedQty = orderQtyInt - newPickedQty;
+                         return Ok(new { 
+                             ok = true, 
+diff --git a/Controllers/StockAdjustment_CreateAssemblyController.cs b/Controllers/StockAdjustment_CreateAssemblyController.cs
+index 6e34976..4798972 100644
+--- a/Controllers/StockAdjustment_CreateAssemblyController.cs
++++ b/Controllers/StockAdjustment_CreateAssemblyController.cs
+@@ -8,6 +8,7 @@ using System.Security.Cryptography;
+ using System.Text;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -1272,6 +1273,10 @@ WHERE BillNO=@BillNO AND Flag=300;";
+                         }
+ 
+                         tran.Commit();
++
++                        BillHandleLog.Write(comp, BillHandleLog.BillAdjust, billNo,
++                            BillHandleLog.ActMake, loginId, makerForBill, "B040101");
++
+                         return Ok(new
+                         {
+                             ok = true,
+diff --git a/Controllers/StockAdjustment_FinishedAssemblyController.cs b/Controllers/StockAdjustment_FinishedAssemblyController.cs
+index 381e465..6fdc3b2 100644
+--- a/Controllers/StockAdjustment_FinishedAssemblyController.cs
++++ b/Controllers/StockAdjustment_FinishedAssemblyController.cs
+@@ -7,6 +7,7 @@ using System.Linq;
+ using System.Text.RegularExpressions;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -1057,6 +1058,10 @@ ORDER BY RowNO, SerNO;";
+                         if (targetIsMain && !req.SyncOthers)
+                         {
+                             tran.Commit();
++
++                            BillHandleLog.Write(comp, BillHandleLog.BillAdjust, adjustNo,
++                                BillHandleLog.ActAssemble, loginId, who, "B040102", req.RowNO, req.Qty);
++
+                             return Ok(new
+                             {
+                                 ok = true,
+@@ -1127,6 +1132,10 @@ ORDER BY RowNO, SerNO;";
+                         }
+ 
+                         tran.Commit();
++
++                        BillHandleLog.Write(comp, BillHandleLog.BillAdjust, adjustNo,
++                            BillHandleLog.ActAssemble, loginId, who, "B040102", req.RowNO, req.Qty);
++
+                         return Ok(new
+                         {
+                             ok = true,
+@@ -1445,6 +1454,13 @@ WHERE ProdID=@pid AND ISNULL([{waWareCol}],'')=@wid;";
+                         string recalcWarn = invMissing.Count > 0 ? ("部分品號未更新 comWareAmount：" + string.Join(",", invMissing.Distinct(StringComparer.OrdinalIgnoreCase))) : null;
+ 
+                         tran.Commit();
++
++                        // 完成組合＝同時完成組合與覆核（stkAdjustMain.UDef2 + Permitter/HasCheck）
++                        BillHandleLog.Write(comp, BillHandleLog.BillAdjust, adjustNo,
++                            BillHandleLog.ActAssemble, loginId, who, "B040102");
++                        BillHandleLog.Write(comp, BillHandleLog.BillAdjust, adjustNo,
++                            BillHandleLog.ActCheck, loginId, who, "B040102");
++
+                         return Ok(new
+                         {
+                             ok = true,
+diff --git a/Controllers/StockAdjustment_PendingController.cs b/Controllers/StockAdjustment_PendingController.cs
+index 3922831..22acad4 100644
+--- a/Controllers/StockAdjustment_PendingController.cs
++++ b/Controllers/StockAdjustment_PendingController.cs
+@@ -6,6 +6,7 @@ using System.Data.SqlClient;
+ using System.Linq;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -643,6 +644,10 @@ WHERE BillNO = @no AND Flag = 300;";
+                         }
+ 
+                         tran.Commit();
++
++                        BillHandleLog.Write(comp, BillHandleLog.BillAdjust, adjustNo,
++                            BillHandleLog.ActCheck, loginId, null, "B040202");
++
+                         return Ok(new { ok = true, build = BuildTag });
+                     }
+                 }
+diff --git a/Controllers/StockAdjustment_ScrapController.cs b/Controllers/StockAdjustment_ScrapController.cs
+index ef35793..545b932 100644
+--- a/Controllers/StockAdjustment_ScrapController.cs
++++ b/Controllers/StockAdjustment_ScrapController.cs
+@@ -8,6 +8,7 @@ using System.Data.SqlClient;
+ using System.Linq;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -666,6 +667,9 @@ WHERE ProdID IN @Ids;";
+                         */
+ 
+                         tran.Commit();
++
++                        BillHandleLog.Write(comp, BillHandleLog.BillAdjust, billNo,
++                            BillHandleLog.ActMake, loginId, makerName, "B040201");
+                         
+                         // 提交成功後，儲存照片到 comBillAttach
+                         if (req.Photos != null && req.Photos.Any())
+diff --git a/Controllers/StockAdjustment_StocktakingOrderController.cs b/Controllers/StockAdjustment_StocktakingOrderController.cs
+index 5660891..656cb04 100644
+--- a/Controllers/StockAdjustment_StocktakingOrderController.cs
++++ b/Controllers/StockAdjustment_StocktakingOrderController.cs
+@@ -5,6 +5,7 @@ using System.Data.SqlClient;
+ using System.Linq;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -377,6 +378,10 @@ WHERE p.ProdID IN @ids;";
+                         }
+ 
+                         tran.Commit();
++
++                        BillHandleLog.Write(comp, BillHandleLog.BillAdjust, billNo,
++                            BillHandleLog.ActMake, loginId, makerName, "B040301");
++
+                         return Ok(new { ok = true, build = BuildTag, billNo });
+                     }
+                 }
+diff --git a/Controllers/StockAdjustment_StocktakingPendingController.cs b/Controllers/StockAdjustment_StocktakingPendingController.cs
+index d309970..9a263cf 100644
+--- a/Controllers/StockAdjustment_StocktakingPendingController.cs
++++ b/Controllers/StockAdjustment_StocktakingPendingController.cs
+@@ -6,6 +6,7 @@ using System.Data.SqlClient;
+ using System.Linq;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -613,6 +614,10 @@ WHERE BillNO=@no AND Flag=300 AND ISNULL(Quantity,0) = 0;",
+                         }
+ 
+                         tran.Commit();
++
++                        BillHandleLog.Write(comp, BillHandleLog.BillAdjust, adjustNo,
++                            BillHandleLog.ActStocktake, loginId, who, "B040302", req.RowNO, req.Qty);
++
+                         return Ok(new
+                         {
+                             ok = true,
+@@ -742,6 +747,13 @@ WHERE ProdID=@pid AND ISNULL(WareID,'')='A01';";
+                         }
+ 
+                         tran.Commit();
++
++                        // 完成盤點＝同時完成盤點與覆核（stkAdjustMain.UDef1 + Permitter/HasCheck）
++                        BillHandleLog.Write(comp, BillHandleLog.BillAdjust, adjustNo,
++                            BillHandleLog.ActStocktake, loginId, who, "B040302");
++                        BillHandleLog.Write(comp, BillHandleLog.BillAdjust, adjustNo,
++                            BillHandleLog.ActCheck, loginId, who, "B040302");
++
+                         return Ok(new
+                         {
+                             ok = true,
+diff --git a/Controllers/WarehouseTransfer_ConfirmController.cs b/Controllers/WarehouseTransfer_ConfirmController.cs
+index 9bc4fa2..d21bb20 100644
+--- a/Controllers/WarehouseTransfer_ConfirmController.cs
++++ b/Controllers/WarehouseTransfer_ConfirmController.cs
+@@ -6,6 +6,7 @@ using System.Data.SqlClient;
+ using System.Linq;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -321,6 +322,9 @@ WHERE Flag = 400
+                     if (affected == 0)
+                         return Ok(new { ok = false, msg = "Record not found" });
+ 
++                    BillHandleLog.Write(comp, BillHandleLog.BillMove, req.MoveNO,
++                        BillHandleLog.ActInspect, req.LoginId, userName, "B030203", req.RowNO, req.ConfirmQty);
++
+                     var checkCompleteSql = @"
+ SELECT COUNT(*) AS cnt
+ FROM dbo.comProdRec WITH(NOLOCK)
+@@ -361,6 +365,9 @@ WHERE BillNO = @moveNo AND Flag = 400 AND WareID LIKE 'C%';";
+                         conn.Execute(updateItemsSql, new { moveNo = req.MoveNO });
+ 
+                         RecalculateWarehouseAmounts(conn, req.MoveNO);
++
++                        BillHandleLog.Write(comp, BillHandleLog.BillMove, req.MoveNO,
++                            BillHandleLog.ActCheck, req.LoginId, userName, "B030203");
+                     }
+ 
+                     return Ok(new { ok = true, msg = "Success", itemRemark = newRemark, completed = incompleteItems == 0 && allQuantitiesMatch, build = BuildTag });
+diff --git a/Controllers/WarehouseTransfer_DiscrepancyController.cs b/Controllers/WarehouseTransfer_DiscrepancyController.cs
+index b06b81f..8a69d5d 100644
+--- a/Controllers/WarehouseTransfer_DiscrepancyController.cs
++++ b/Controllers/WarehouseTransfer_DiscrepancyController.cs
+@@ -6,6 +6,7 @@ using System.Data.SqlClient;
+ using System.Linq;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -307,6 +308,9 @@ WHERE Flag = 400
+                     if (affected == 0)
+                         return Ok(new { ok = false, msg = "Record not found" });
+ 
++                    BillHandleLog.Write(comp, BillHandleLog.BillMove, req.MoveNO,
++                        BillHandleLog.ActInspect, req.LoginId, userName, "B030204", req.RowNO, req.ConfirmQty);
++
+                     var checkCompleteSql = @"
+ SELECT COUNT(*) AS cnt
+ FROM dbo.comProdRec WITH(NOLOCK)
+@@ -347,6 +351,9 @@ WHERE BillNO = @moveNo AND Flag = 400 AND WareID LIKE 'C%';";
+                         conn.Execute(updateItemsSql, new { moveNo = req.MoveNO });
+ 
+                         RecalculateWarehouseAmounts(conn, req.MoveNO);
++
++                        BillHandleLog.Write(comp, BillHandleLog.BillMove, req.MoveNO,
++                            BillHandleLog.ActCheck, req.LoginId, userName, "B030204");
+                     }
+ 
+                     return Ok(new { ok = true, msg = "Success", itemRemark = newRemark, completed = incompleteItems == 0 && allQuantitiesMatch, build = BuildTag });
+diff --git a/Controllers/WarehouseTransfer_OrderController.cs b/Controllers/WarehouseTransfer_OrderController.cs
+index 01e7fbc..aaaba2d 100644
+--- a/Controllers/WarehouseTransfer_OrderController.cs
++++ b/Controllers/WarehouseTransfer_OrderController.cs
+@@ -5,6 +5,7 @@ using System.Data.SqlClient;
+ using System.Linq;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -375,6 +376,10 @@ VALUES (400, @billNo, @rowNo, @serNo, @billDate, @prodId, @prodName, @costAvg, @
+                             }
+ 
+                             tran.Commit();
++
++                            BillHandleLog.Write(request.Comp, BillHandleLog.BillMove, moveNo,
++                                BillHandleLog.ActMake, request.MakerId, request.Maker, "B030201");
++
+                             return Ok(new { ok = true, build = BuildTag, moveNo, msg = "調撥單已送出" });
+                         }
+                         catch (Exception ex)
+diff --git a/Controllers/WarehouseTransfer_PendingController.cs b/Controllers/WarehouseTransfer_PendingController.cs
+index 0d40231..b26ec8a 100644
+--- a/Controllers/WarehouseTransfer_PendingController.cs
++++ b/Controllers/WarehouseTransfer_PendingController.cs
+@@ -6,6 +6,7 @@ using System.Data.SqlClient;
+ using System.Linq;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -418,6 +419,9 @@ WHERE Flag = 400
+                     if (affected == 0)
+                         return Ok(new { ok = false, msg = "找不到對應的商品記錄" });
+ 
++                    BillHandleLog.Write(comp, BillHandleLog.BillMove, req.MoveNO,
++                        BillHandleLog.ActPick, req.LoginId, userName, "B030202", req.RowNO, quantity);
++
+                     return Ok(new { ok = true, msg = "挑貨確認成功", itemRemark, build = BuildTag });
+                 }
+             }
+@@ -468,6 +472,9 @@ WHERE Flag = 400 AND MoveNO = @moveNo;";
+                     if (affected == 0)
+                         return Ok(new { ok = false, msg = "找不到對應的調撥單" });
+ 
++                    BillHandleLog.Write(comp, BillHandleLog.BillMove, req.MoveNO,
++                        BillHandleLog.ActPick, req.LoginId, userName, "B030202");
++
+                     return Ok(new { ok = true, msg = "完成挑貨成功", build = BuildTag });
+                 }
+             }
+diff --git a/Controllers/WarehouseTransfer_Pending_StoreController.cs b/Controllers/WarehouseTransfer_Pending_StoreController.cs
+index 0112756..cb7957d 100644
+--- a/Controllers/WarehouseTransfer_Pending_StoreController.cs
++++ b/Controllers/WarehouseTransfer_Pending_StoreController.cs
+@@ -6,6 +6,7 @@ using System.Data.SqlClient;
+ using System.Linq;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -417,6 +418,9 @@ WHERE Flag = 400
+                     if (affected == 0)
+                         return Ok(new { ok = false, msg = "找不到對應的商品記錄" });
+ 
++                    BillHandleLog.Write(comp, BillHandleLog.BillMove, req.MoveNO,
++                        BillHandleLog.ActPick, req.LoginId, userName, "B030202", req.RowNO, quantity);
++
+                     return Ok(new { ok = true, msg = "挑貨確認成功", itemRemark, build = BuildTag });
+                 }
+             }
+@@ -467,6 +471,9 @@ WHERE Flag = 400 AND MoveNO = @moveNo;";
+                     if (affected == 0)
+                         return Ok(new { ok = false, msg = "找不到對應的調撥單" });
+ 
++                    BillHandleLog.Write(comp, BillHandleLog.BillMove, req.MoveNO,
++                        BillHandleLog.ActPick, req.LoginId, userName, "B030202");
++
+                     return Ok(new { ok = true, msg = "完成挑貨成功", build = BuildTag });
+                 }
+             }
+diff --git a/Controllers/WorkReport_BillHandleController.cs b/Controllers/WorkReport_BillHandleController.cs
+new file mode 100644
+index 0000000..093f8c5
+--- /dev/null
++++ b/Controllers/WorkReport_BillHandleController.cs
+@@ -0,0 +1,594 @@
++using System;
++using System.Collections.Generic;
++using System.Configuration;
++using System.Data.SqlClient;
++using System.Linq;
++using System.Web.Http;
++using Dapper;
++using HiyasuAPI.Helpers;
++
++namespace HiyasuAPI.Controllers
++{
++    /// <summary>
++    /// 會報詳情 —「單據處理狀況」
++    ///
++    /// 規則：CHI 單據上出現該員姓名即算「處理單據 +1」，並標示處理項目。
++    /// 只統計「有實際處理時間」的動作，不用單據日期回推
++    /// （單據日期是開單日不是處理日，跨日處理會歸錯天）。
++    ///
++    /// 資料來源，依序：
++    /// 1. CMSComp**.dbo.BillHandleLog（主要）
++    ///    各模組完成動作時由 Helpers/BillHandleLog 寫入，涵蓋制單、提交、覆核、
++    ///    挑貨、點收、驗貨、清點、盤點、組合、借出、還回。
++    /// 2. CMSComp**.dbo.ShippingStatusLog（BillHandleLog 上線前的日期才會用）
++    ///    只有 4 種 StatusCode 的 Remark 有寫操作人姓名，涵蓋範圍較小。
++    /// </summary>
++    [RoutePrefix("api/WorkReport_BillHandle")]
++    public class WorkReport_BillHandleController : ApiController
++    {
++        private const string BuildTag = "WorkReport_BillHandleController-20260908";
++
++        // ShippingStatusLog 中有紀錄操作人的 StatusCode（舊資料才會用到）
++        private const int SC_APPROVE = 2;   // 完成訂單覆核
++        private const int SC_PICK = 13;     // 完成訂單挑貨（Flag=2 出庫挑貨 / Flag=4 到貨點收共用）
++        private const int SC_OUTCHECK = 20; // 完成出庫驗收
++        private const int SC_INCHECK = 25;  // 完成入庫清點
++
++        #region Connection Helpers
++
++        private string GetCMSGlobalConnStr()
++        {
++            var cs = ConfigurationManager.ConnectionStrings["CMSGlobal"];
++            return cs == null ? "" : cs.ConnectionString;
++        }
++
++        private string GetCMSCompConnStr(string comp)
++        {
++            var cs = ConfigurationManager.ConnectionStrings["CMSComp" + NormalizeComp(comp)];
++            return cs == null ? "" : cs.ConnectionString;
++        }
++
++        private string GetCHICompConnStr(string comp)
++        {
++            var cs = ConfigurationManager.ConnectionStrings["CHIComp" + NormalizeComp(comp)];
++            if (cs != null && !string.IsNullOrWhiteSpace(cs.ConnectionString))
++                return cs.ConnectionString;
++            var fallback = ConfigurationManager.ConnectionStrings["CHIComp01"];
++            return fallback == null ? "" : fallback.ConnectionString;
++        }
++
++        private static string NormalizeComp(string comp)
++        {
++            comp = (comp ?? "").Trim();
++            if (comp.Length == 1) comp = "0" + comp;
++            if (comp.Length == 0) comp = "01";
++            if (comp.Length > 2) comp = comp.Substring(comp.Length - 2);
++            return comp;
++        }
++
++        private static bool ColumnExists(SqlConnection conn, string schema, string table, string column)
++        {
++            const string sql = @"
++SELECT COUNT(1)
++FROM INFORMATION_SCHEMA.COLUMNS
++WHERE TABLE_SCHEMA=@Schema AND TABLE_NAME=@Table AND COLUMN_NAME=@Column;";
++            try
++            {
++                return conn.ExecuteScalar<int>(sql, new { Schema = schema, Table = table, Column = column }) > 0;
++            }
++            catch
++            {
++                return false;
++            }
++        }
++
++        #endregion
++
++        #region DTO
++
++        public class ActionCountDto
++        {
++            public string Code { get; set; }
++            public string Name { get; set; }
++            public int Count { get; set; }
++        }
++
++        public class BillHandleDto
++        {
++            public string BillNo { get; set; }
++            public string BillType { get; set; }
++            public string BillTypeName { get; set; }
++            public string ActionCode { get; set; }
++            public string ActionName { get; set; }
++            public string OccurredAt { get; set; }
++        }
++
++        private class LogRow
++        {
++            public string BillType { get; set; }
++            public string BillNo { get; set; }
++            public string ActionCode { get; set; }
++            public DateTime OccurredAt { get; set; }
++        }
++
++        private class LegacyLogRow
++        {
++            public string BillNo { get; set; }
++            public int StatusCode { get; set; }
++            public DateTime OccurredAt { get; set; }
++        }
++
++        private class DailyResult
++        {
++            public bool Ok { get; set; }
++            public string Msg { get; set; }
++            public string Comp { get; set; }
++            public string Date { get; set; }
++            public string LoginId { get; set; }
++            public string UserName { get; set; }
++            public string Source { get; set; }
++            public int Total { get; set; }
++            public List<ActionCountDto> Actions { get; set; }
++            public List<BillHandleDto> Bills { get; set; }
++            public List<string> Excluded { get; set; }
++
++            public DailyResult()
++            {
++                Msg = "";
++                Comp = "";
++                Date = "";
++                LoginId = "";
++                UserName = "";
++                Source = "";
++                Actions = new List<ActionCountDto>();
++                Bills = new List<BillHandleDto>();
++                Excluded = new List<string>();
++            }
++
++            public DailyResult Fail(string msg)
++            {
++                Ok = false;
++                Msg = msg;
++                return this;
++            }
++        }
++
++        private static readonly string[] LegacyExcluded =
++        {
++            "這一天早於 BillHandleLog 上線日，只能用舊的 ShippingStatusLog 統計。",
++            "訂單提交：舊 log 的備註寫的是訂單備註，沒有操作人姓名，無法歸屬。",
++            "調撥、調整（報廢/盤點/組合）、借還：舊 log 沒有寫處理紀錄，無實際處理時間可歸屬。"
++        };
++
++        #endregion
++
++        #region Helpers
++
++        private string GetUserName(string loginId)
++        {
++            var connStr = GetCMSGlobalConnStr();
++            if (string.IsNullOrWhiteSpace(connStr)) return "";
++
++            try
++            {
++                using (var g = new SqlConnection(connStr))
++                {
++                    g.Open();
++                    return g.QueryFirstOrDefault<string>(@"
++SELECT TOP 1 ISNULL(UserName,'')
++FROM dbo.EbpPerson WITH(NOLOCK)
++WHERE REPLACE(ISNULL(UserID,''),'*','') = @id;", new { id = loginId }) ?? "";
++                }
++            }
++            catch
++            {
++                return "";
++            }
++        }
++
++        /// <summary>接受 yyyyMMdd 或 yyyy-MM-dd，回傳當日 00:00。</summary>
++        private static bool TryParseDate(string date, out DateTime day)
++        {
++            day = DateTime.Today;
++            date = (date ?? "").Trim();
++            if (date.Length == 0) return true;
++
++            if (DateTime.TryParseExact(date, "yyyyMMdd", null,
++                    System.Globalization.DateTimeStyles.None, out day))
++                return true;
++
++            return DateTime.TryParseExact(date, "yyyy-MM-dd", null,
++                    System.Globalization.DateTimeStyles.None, out day);
++        }
++
++        /// <summary>
++        /// 舊 ShippingStatusLog 的 Remark 全文（寫入端固定組法：「由」+姓名+動作）。
++        /// 用完全相等比對，不用 LIKE —— LIKE '%姓名%' 會讓「王小明」比中「王小明華」。
++        /// </summary>
++        private static List<string> BuildLegacyRemarks(string userName)
++        {
++            var nm = (userName ?? "").Trim();
++            return new List<string>
++            {
++                "由" + nm + "覆核",
++                "由" + nm + "完成挑貨",
++                "由" + nm + "完成出庫驗收",
++                "由" + nm + "完成入庫清點"
++            };
++        }
++
++        private static string LegacyActionCode(int statusCode, int? flag)
++        {
++            switch (statusCode)
++            {
++                case SC_APPROVE: return BillHandleLog.ActCheck;
++                case SC_PICK: return flag == 4 ? BillHandleLog.ActReceive : BillHandleLog.ActPick;
++                case SC_OUTCHECK: return BillHandleLog.ActInspect;
++                case SC_INCHECK: return BillHandleLog.ActCount;
++                default: return "";
++            }
++        }
++
++        /// <summary>查 CHI 取單別（Flag），用來區分舊 log 的 StatusCode=13 是出庫挑貨還是到貨點收。</summary>
++        private Dictionary<string, int> GetBillFlags(string comp, List<string> billNos)
++        {
++            var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
++            if (billNos == null || billNos.Count == 0) return map;
++
++            var connStr = GetCHICompConnStr(comp);
++            if (string.IsNullOrWhiteSpace(connStr)) return map;
++
++            try
++            {
++                using (var chi = new SqlConnection(connStr))
++                {
++                    chi.Open();
++                    var rows = chi.Query(@"
++SELECT LTRIM(RTRIM(BillNO)) AS BillNO, ISNULL(Flag,0) AS Flag
++FROM dbo.ordBillMain WITH(NOLOCK)
++WHERE BillNO IN @nos;", new { nos = billNos }, commandTimeout: 30);
++
++                    foreach (var r in rows)
++                    {
++                        string no = (r.BillNO ?? "").ToString().Trim();
++                        if (no.Length == 0 || map.ContainsKey(no)) continue;
++                        map[no] = Convert.ToInt32(r.Flag ?? 0);
++                    }
++                }
++            }
++            catch
++            {
++                // 取不到單別時，StatusCode=13 一律當作「挑貨」，不讓整支 API 掛掉
++            }
++
++            return map;
++        }
++
++        #endregion
++
++        // =========================================================
++        // GET api/WorkReport_BillHandle/GetDaily?comp=01&loginId=xxx&date=20260908
++        // =========================================================
++        [HttpGet]
++        [Route("GetDaily")]
++        public IHttpActionResult GetDaily(string comp = "01", string loginId = "", string date = "", string userName = "")
++        {
++            var r = BuildDaily(comp, loginId, date, userName);
++            if (!r.Ok)
++                return Ok(new { ok = false, build = BuildTag, msg = r.Msg });
++
++            return Ok(new
++            {
++                ok = true,
++                build = BuildTag,
++                comp = r.Comp,
++                date = r.Date,
++                loginId = r.LoginId,
++                userName = r.UserName,
++                source = r.Source,
++                total = r.Total,
++                actions = r.Actions,
++                bills = r.Bills,
++                excluded = r.Excluded
++            });
++        }
++
++        // =========================================================
++        // GET api/WorkReport_BillHandle/GetDailyText?comp=01&loginId=xxx&date=20260908
++        // 會報詳情「單據處理狀況」區塊的現成顯示文字
++        // =========================================================
++        [HttpGet]
++        [Route("GetDailyText")]
++        public IHttpActionResult GetDailyText(string comp = "01", string loginId = "", string date = "", string userName = "")
++        {
++            var r = BuildDaily(comp, loginId, date, userName);
++            if (!r.Ok)
++                return Ok(new { ok = false, build = BuildTag, msg = r.Msg });
++
++            string text;
++            if (r.Total == 0)
++            {
++                text = "當日沒有處理到的單據";
++            }
++            else
++            {
++                var parts = r.Actions.Select(a => a.Name + " " + a.Count + " 筆").ToList();
++                text = "處理單據 " + r.Total + " 筆（" + string.Join("、", parts) + "）";
++            }
++
++            return Ok(new
++            {
++                ok = true,
++                build = BuildTag,
++                comp = r.Comp,
++                date = r.Date,
++                userName = r.UserName,
++                source = r.Source,
++                total = r.Total,
++                text,
++                actions = r.Actions,
++                bills = r.Bills,
++                excluded = r.Excluded
++            });
++        }
++
++        // =========================================================
++        // GET api/WorkReport_BillHandle/GetBillHistory?comp=01&billType=ORD&billNo=xxx
++        // 一張單的處理歷程（誰在什麼時間做了什麼）
++        // =========================================================
++        [HttpGet]
++        [Route("GetBillHistory")]
++        public IHttpActionResult GetBillHistory(string comp = "01", string billType = "", string billNo = "")
++        {
++            try
++            {
++                comp = NormalizeComp(comp);
++                billNo = (billNo ?? "").Trim();
++                if (billNo.Length == 0)
++                    return Ok(new { ok = false, build = BuildTag, msg = "billNo is required" });
++
++                var connStr = GetCMSCompConnStr(comp);
++                if (string.IsNullOrWhiteSpace(connStr))
++                    return Ok(new { ok = false, build = BuildTag, msg = "Connection not found: CMSComp" + comp });
++
++                using (var cms = new SqlConnection(connStr))
++                {
++                    cms.Open();
++                    if (!BillHandleLog.TableExists(cms, comp))
++                        return Ok(new { ok = false, build = BuildTag, msg = "BillHandleLog 尚未建立，請先執行 SQL/CreateBillHandleLogTable.sql" });
++
++                    billType = (billType ?? "").Trim();
++
++                    var rows = cms.Query(@"
++SELECT BillType, BillNo, ActionCode, ISNULL(ActionName,'') AS ActionName,
++       ISNULL(PersonID,'') AS PersonID, ISNULL(UserName,'') AS UserName,
++       OccurredAt, RowNo, Qty, ISNULL(Remark,'') AS Remark, ISNULL(Source,'') AS Source
++FROM dbo.BillHandleLog WITH(NOLOCK)
++WHERE BillNo = @billNo
++  AND (@billType = '' OR BillType = @billType)
++ORDER BY OccurredAt;", new { billNo, billType }, commandTimeout: 30).ToList();
++
++                    return Ok(new { ok = true, build = BuildTag, comp, billNo, count = rows.Count, data = rows });
++                }
++            }
++            catch (Exception ex)
++            {
++                return Ok(new { ok = false, build = BuildTag, msg = "GetBillHistory Error: " + ex.Message });
++            }
++        }
++
++        // =========================================================
++        // 共用計算
++        // =========================================================
++        private DailyResult BuildDaily(string comp, string loginId, string date, string userName)
++        {
++            var result = new DailyResult();
++
++            try
++            {
++                comp = NormalizeComp(comp);
++                result.Comp = comp;
++
++                DateTime day;
++                if (!TryParseDate(date, out day))
++                    return result.Fail("date 格式需為 yyyyMMdd 或 yyyy-MM-dd");
++
++                result.Date = day.ToString("yyyyMMdd");
++
++                loginId = (loginId ?? "").Replace("*", "").Trim();
++                userName = (userName ?? "").Trim();
++                result.LoginId = loginId;
++
++                if (userName.Length == 0)
++                {
++                    if (loginId.Length == 0)
++                        return result.Fail("loginId is required");
++                    userName = GetUserName(loginId);
++                }
++
++                if (userName.Length == 0 && loginId.Length == 0)
++                    return result.Fail("找不到人員姓名（EbpPerson.UserName）");
++
++                result.UserName = userName;
++
++                var cmsConnStr = GetCMSCompConnStr(comp);
++                if (string.IsNullOrWhiteSpace(cmsConnStr))
++                    return result.Fail("Connection not found: CMSComp" + comp);
++
++                using (var cms = new SqlConnection(cmsConnStr))
++                {
++                    cms.Open();
++
++                    // BillHandleLog 存在，而且這一天不早於它的第一筆資料 → 走新來源
++                    if (BillHandleLog.TableExists(cms, comp))
++                    {
++                        var firstAt = cms.ExecuteScalar<DateTime?>(
++                            "SELECT MIN(OccurredAt) FROM dbo.BillHandleLog WITH(NOLOCK);", commandTimeout: 30);
++
++                        if (firstAt.HasValue && day.Date >= firstAt.Value.Date)
++                        {
++                            LoadFromBillHandleLog(cms, result, day, loginId, userName);
++                            return result;
++                        }
++                    }
++
++                    LoadFromShippingStatusLog(cms, result, comp, day, userName);
++                    return result;
++                }
++            }
++            catch (Exception ex)
++            {
++                return result.Fail("BuildDaily Error: " + ex.Message);
++            }
++        }
++
++        /// <summary>主要來源：BillHandleLog。</summary>
++        private void LoadFromBillHandleLog(SqlConnection cms, DailyResult result, DateTime day, string loginId, string userName)
++        {
++            result.Source = "BillHandleLog";
++
++            // 姓名與登入帳號任一相符即算（帳號比對可避開同名同姓）
++            var rows = cms.Query<LogRow>(@"
++SELECT ISNULL(BillType,'') AS BillType,
++       LTRIM(RTRIM(ISNULL(BillNo,''))) AS BillNo,
++       ISNULL(ActionCode,'') AS ActionCode,
++       OccurredAt
++FROM dbo.BillHandleLog WITH(NOLOCK)
++WHERE OccurredAt >= @from
++  AND OccurredAt < @to
++  AND (
++        (@userName <> '' AND LTRIM(RTRIM(ISNULL(UserName,''))) = @userName)
++     OR (@loginId  <> '' AND LTRIM(RTRIM(ISNULL(PersonID,''))) = @loginId)
++      )
++ORDER BY OccurredAt;",
++                new { from = day.Date, to = day.Date.AddDays(1), userName, loginId },
++                commandTimeout: 30).ToList();
++
++            Fill(result, rows.Select(x => new BillHandleDto
++            {
++                BillNo = (x.BillNo ?? "").Trim(),
++                BillType = (x.BillType ?? "").Trim(),
++                BillTypeName = BillHandleLog.BillTypeName(x.BillType),
++                ActionCode = (x.ActionCode ?? "").Trim(),
++                ActionName = BillHandleLog.ActionName(x.ActionCode),
++                OccurredAt = x.OccurredAt.ToString("yyyy-MM-dd HH:mm:ss")
++            }));
++        }
++
++        /// <summary>BillHandleLog 上線前的日期才用：舊的 ShippingStatusLog。</summary>
++        private void LoadFromShippingStatusLog(SqlConnection cms, DailyResult result, string comp, DateTime day, string userName)
++        {
++            result.Source = "ShippingStatusLog";
++            result.Excluded = LegacyExcluded.ToList();
++
++            if (userName.Length == 0) return;
++
++            bool hasBillNo = ColumnExists(cms, "dbo", "ShippingStatusLog", "BillNo");
++            bool hasBillNO = !hasBillNo && ColumnExists(cms, "dbo", "ShippingStatusLog", "BillNO");
++            if (!hasBillNo && !hasBillNO) return;
++
++            if (!ColumnExists(cms, "dbo", "ShippingStatusLog", "OccurredAt") ||
++                !ColumnExists(cms, "dbo", "ShippingStatusLog", "Remark"))
++                return;
++
++            string billNoCol = hasBillNo ? "BillNo" : "BillNO";
++
++            string sql = @"
++SELECT
++    LTRIM(RTRIM(ISNULL(" + billNoCol + @",''))) AS BillNo,
++    ISNULL(StatusCode,0) AS StatusCode,
++    OccurredAt
++FROM dbo.ShippingStatusLog WITH(NOLOCK)
++WHERE OccurredAt >= @from
++  AND OccurredAt < @to
++  AND StatusCode IN @codes
++  AND LTRIM(RTRIM(ISNULL(Remark,''))) IN @remarks
++ORDER BY OccurredAt;";
++
++            var logs = cms.Query<LegacyLogRow>(sql, new
++            {
++                from = day.Date,
++                to = day.Date.AddDays(1),
++                codes = new[] { SC_APPROVE, SC_PICK, SC_OUTCHECK, SC_INCHECK },
++                remarks = BuildLegacyRemarks(userName)
++            }, commandTimeout: 30).ToList();
++
++            // StatusCode=13 需要單別才能分辨「挑貨」與「點收」
++            var pickBillNos = logs
++                .Where(x => x.StatusCode == SC_PICK)
++                .Select(x => (x.BillNo ?? "").Trim())
++                .Where(x => x.Length > 0)
++                .Distinct(StringComparer.OrdinalIgnoreCase)
++                .ToList();
++
++            var flagMap = GetBillFlags(comp, pickBillNos);
++
++            var list = new List<BillHandleDto>();
++            foreach (var lg in logs)
++            {
++                string no = (lg.BillNo ?? "").Trim();
++                if (no.Length == 0) continue;
++
++                int flagVal;
++                int? flag = flagMap.TryGetValue(no, out flagVal) ? (int?)flagVal : null;
++
++                string actionCode = LegacyActionCode(lg.StatusCode, flag);
++                if (actionCode.Length == 0) continue;
++
++                string billType = flag == 4 ? BillHandleLog.BillPurchase : BillHandleLog.BillOrder;
++
++                list.Add(new BillHandleDto
++                {
++                    BillNo = no,
++                    BillType = billType,
++                    BillTypeName = BillHandleLog.BillTypeName(billType),
++                    ActionCode = actionCode,
++                    ActionName = BillHandleLog.ActionName(actionCode),
++                    OccurredAt = lg.OccurredAt.ToString("yyyy-MM-dd HH:mm:ss")
++                });
++            }
++
++            Fill(result, list);
++        }
++
++        /// <summary>
++        /// 同一張單、同一處理項目只算 1 筆（挑 8 個品項仍是 1 筆）；
++        /// 同一張單、不同處理項目算 2 筆。
++        /// </summary>
++        private static void Fill(DailyResult result, IEnumerable<BillHandleDto> rows)
++        {
++            var bills = new List<BillHandleDto>();
++            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
++
++            foreach (var b in rows)
++            {
++                if (string.IsNullOrWhiteSpace(b.BillNo) || string.IsNullOrWhiteSpace(b.ActionCode)) continue;
++
++                string key = b.BillType + "|" + b.BillNo + "|" + b.ActionCode;
++                if (!seen.Add(key)) continue;
++
++                bills.Add(b);
++            }
++
++            result.Bills = bills
++                .OrderBy(x => x.OccurredAt, StringComparer.Ordinal)
++                .ThenBy(x => x.BillNo, StringComparer.Ordinal)
++                .ToList();
++
++            result.Actions = bills
++                .GroupBy(x => x.ActionCode)
++                .Select(g => new ActionCountDto
++                {
++                    Code = g.Key,
++                    Name = BillHandleLog.ActionName(g.Key),
++                    Count = g.Count()
++                })
++                .OrderByDescending(x => x.Count)
++                .ThenBy(x => x.Code, StringComparer.Ordinal)
++                .ToList();
++
++            result.Total = bills.Count;
++            result.Ok = true;
++        }
++    }
++}
+diff --git a/Helpers/BillHandleLog.cs b/Helpers/BillHandleLog.cs
+new file mode 100644
+index 0000000..bb1a210
+--- /dev/null
++++ b/Helpers/BillHandleLog.cs
+@@ -0,0 +1,249 @@
++using System;
++using System.Collections.Concurrent;
++using System.Configuration;
++using System.Data.SqlClient;
++using Dapper;
++
++namespace HiyasuAPI.Helpers
++{
++    /// <summary>
++    /// 單據處理紀錄（會報詳情「單據處理狀況」的資料來源）。
++    ///
++    /// 每一次「人對單據做了處理」就寫一筆到 CMSComp**.dbo.BillHandleLog，
++    /// 記錄「誰、在什麼時間、對哪張單、做了什麼」。
++    ///
++    /// 為什麼需要這張表：
++    /// CHI 單據上的 Maker/Permitter/UDef1/UDef2/UserDef1/UserDef2 只保留「最後狀態」，
++    /// 沒有時間戳，而且被下一個人覆蓋後前一個人的工作量就永久消失，
++    /// 無法用來統計「某人某天處理了幾張單」。
++    ///
++    /// 使用原則：
++    /// - 只在動作「確實成功」之後呼叫（affected > 0 / Commit 之後）。
++    /// - 這支 Helper 永遠不丟例外，寫 log 失敗不影響主要作業。
++    /// - 建表 SQL 見 SQL/CreateBillHandleLogTable.sql；表不存在時自動略過。
++    /// </summary>
++    public static class BillHandleLog
++    {
++        #region 單別（BillType）
++
++        public const string BillOrder = "ORD";      // ordBillMain Flag=2 銷貨訂單
++        public const string BillPurchase = "PUR";   // ordBillMain Flag=4 採購訂單
++        public const string BillStock = "STK";      // stkBillMain（銷貨退回 600 / 進貨退出 200）
++        public const string BillMove = "MOVE";      // stkMoveMain 調撥單
++        public const string BillAdjust = "ADJ";     // stkAdjustMain 調整單（報廢/盤點/組合）
++        public const string BillBorrow = "BORROW";  // stkBorrowMain 借出單
++        public const string BillReturn = "RETURN";  // stkReturnMain 還回單
++        public const string BillImport = "IMP";     // impPurchaseMain 進口採購單
++
++        #endregion
++
++        #region 處理項目（ActionCode）
++
++        public const string ActMake = "MAKE";           // 制單
++        public const string ActSubmit = "SUBMIT";       // 提交
++        public const string ActCheck = "CHECK";         // 覆核
++        public const string ActPick = "PICK";           // 挑貨
++        public const string ActReceive = "RECEIVE";     // 點收
++        public const string ActInspect = "INSPECT";     // 驗貨
++        public const string ActCount = "COUNT";         // 清點
++        public const string ActStocktake = "STOCKTAKE"; // 盤點
++        public const string ActAssemble = "ASSEMBLE";   // 組合
++        public const string ActLoan = "LOAN";           // 借出
++        public const string ActGiveBack = "GIVEBACK";   // 還回
++
++        public static string ActionName(string actionCode)
++        {
++            switch ((actionCode ?? "").Trim().ToUpperInvariant())
++            {
++                case ActMake: return "制單";
++                case ActSubmit: return "提交";
++                case ActCheck: return "覆核";
++                case ActPick: return "挑貨";
++                case ActReceive: return "點收";
++                case ActInspect: return "驗貨";
++                case ActCount: return "清點";
++                case ActStocktake: return "盤點";
++                case ActAssemble: return "組合";
++                case ActLoan: return "借出";
++                case ActGiveBack: return "還回";
++                default: return actionCode ?? "";
++            }
++        }
++
++        public static string BillTypeName(string billType)
++        {
++            switch ((billType ?? "").Trim().ToUpperInvariant())
++            {
++                case BillOrder: return "銷貨訂單";
++                case BillPurchase: return "採購訂單";
++                case BillStock: return "庫存單據";
++                case BillMove: return "調撥單";
++                case BillAdjust: return "調整單";
++                case BillBorrow: return "借出單";
++                case BillReturn: return "還回單";
++                case BillImport: return "進口採購單";
++                default: return billType ?? "";
++            }
++        }
++
++        #endregion
++
++        #region 連線與環境檢查
++
++        // 表存在與否的快取（避免每次寫入都查 INFORMATION_SCHEMA）
++        private static readonly ConcurrentDictionary<string, Tuple<bool, DateTime>> TableCache
++            = new ConcurrentDictionary<string, Tuple<bool, DateTime>>();
++
++        private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(5);
++
++        private static string NormalizeComp(string comp)
++        {
++            comp = (comp ?? "").Trim();
++            if (comp.Length == 1) comp = "0" + comp;
++            if (comp.Length == 0) comp = "01";
++            if (comp.Length > 2) comp = comp.Substring(comp.Length - 2);
++            return comp;
++        }
++
++        private static string GetCmsCompConnStr(string comp)
++        {
++            var cs = ConfigurationManager.ConnectionStrings["CMSComp" + NormalizeComp(comp)];
++            return cs == null ? "" : cs.ConnectionString;
++        }
++
++        private static string GetCmsGlobalConnStr()
++        {
++            var cs = ConfigurationManager.ConnectionStrings["CMSGlobal"];
++            return cs == null ? "" : cs.ConnectionString;
++        }
++
++        /// <summary>表是否存在（正負結果都快取 5 分鐘，建表後最多 5 分鐘生效）。</summary>
++        public static bool TableExists(SqlConnection cms, string comp)
++        {
++            string key = NormalizeComp(comp);
++
++            Tuple<bool, DateTime> cached;
++            if (TableCache.TryGetValue(key, out cached) && DateTime.Now - cached.Item2 < CacheTtl)
++                return cached.Item1;
++
++            bool exists = false;
++            try
++            {
++                exists = cms.ExecuteScalar<int>(@"
++SELECT COUNT(1)
++FROM INFORMATION_SCHEMA.TABLES
++WHERE TABLE_SCHEMA='dbo' AND TABLE_NAME='BillHandleLog';") > 0;
++            }
++            catch
++            {
++                exists = false;
++            }
++
++            TableCache[key] = Tuple.Create(exists, DateTime.Now);
++            return exists;
++        }
++
++        private static string ResolveUserName(string loginId)
++        {
++            loginId = (loginId ?? "").Replace("*", "").Trim();
++            if (loginId.Length == 0) return "";
++
++            try
++            {
++                var connStr = GetCmsGlobalConnStr();
++                if (string.IsNullOrWhiteSpace(connStr)) return "";
++
++                using (var g = new SqlConnection(connStr))
++                {
++                    g.Open();
++                    return g.QueryFirstOrDefault<string>(@"
++SELECT TOP 1 ISNULL(UserName,'')
++FROM dbo.EbpPerson WITH(NOLOCK)
++WHERE REPLACE(ISNULL(UserID,''),'*','') = @id;", new { id = loginId }) ?? "";
++                }
++            }
++            catch
++            {
++                return "";
++            }
++        }
++
++        #endregion
++
++        /// <summary>
++        /// 寫一筆處理紀錄。永遠不丟例外。
++        /// </summary>
++        /// <param name="comp">公司別，例如 "01"</param>
++        /// <param name="billType">單別，用本類別的 Bill* 常數</param>
++        /// <param name="billNo">單號</param>
++        /// <param name="actionCode">處理項目，用本類別的 Act* 常數</param>
++        /// <param name="loginId">登入帳號（EbpPerson.UserID）；沒有就傳 null</param>
++        /// <param name="userName">姓名（EbpPerson.UserName）；留空會用 loginId 反查</param>
++        /// <param name="source">來源模組代碼，例如 "B0101"</param>
++        /// <param name="rowNo">明細列號（整單動作傳 null）</param>
++        /// <param name="qty">明細數量（整單動作傳 null）</param>
++        /// <param name="remark">備註</param>
++        public static void Write(
++            string comp,
++            string billType,
++            string billNo,
++            string actionCode,
++            string loginId,
++            string userName,
++            string source = null,
++            int? rowNo = null,
++            decimal? qty = null,
++            string remark = null)
++        {
++            try
++            {
++                comp = NormalizeComp(comp);
++                billNo = (billNo ?? "").Trim();
++                if (billNo.Length == 0) return;
++
++                actionCode = (actionCode ?? "").Trim().ToUpperInvariant();
++                if (actionCode.Length == 0) return;
++
++                loginId = (loginId ?? "").Replace("*", "").Trim();
++                userName = (userName ?? "").Trim();
++                if (userName.Length == 0) userName = ResolveUserName(loginId);
++
++                // 姓名與帳號都沒有就不寫，寫了也歸不到人
++                if (userName.Length == 0 && loginId.Length == 0) return;
++
++                var connStr = GetCmsCompConnStr(comp);
++                if (string.IsNullOrWhiteSpace(connStr)) return;
++
++                using (var cms = new SqlConnection(connStr))
++                {
++                    cms.Open();
++                    if (!TableExists(cms, comp)) return;
++
++                    cms.Execute(@"
++INSERT INTO dbo.BillHandleLog
++    (BillType, BillNo, ActionCode, ActionName, PersonID, UserName, OccurredAt, RowNo, Qty, Remark, Source)
++VALUES
++    (@BillType, @BillNo, @ActionCode, @ActionName, @PersonID, @UserName, @OccurredAt, @RowNo, @Qty, @Remark, @Source);",
++                        new
++                        {
++                            BillType = (billType ?? "").Trim(),
++                            BillNo = billNo,
++                            ActionCode = actionCode,
++                            ActionName = ActionName(actionCode),
++                            PersonID = loginId,
++                            UserName = userName,
++                            OccurredAt = DateTime.Now,
++                            RowNo = rowNo,
++                            Qty = qty,
++                            Remark = remark,
++                            Source = source
++                        }, commandTimeout: 10);
++                }
++            }
++            catch
++            {
++                // 寫 log 失敗不影響主要作業
++            }
++        }
++    }
++}
+diff --git a/HiyasuAPI.csproj b/HiyasuAPI.csproj
+index 284d0f1..3c9c712 100644
+--- a/HiyasuAPI.csproj
++++ b/HiyasuAPI.csproj
+@@ -240,6 +240,7 @@
+     <Compile Include="Controllers\SalesGuidelinesController.cs" />
+     <Compile Include="Controllers\SmartReminderController.cs" />
+     <Compile Include="Controllers\TodoListController.cs" />
++    <Compile Include="Helpers\BillHandleLog.cs" />
+     <Compile Include="Helpers\StorageHelper.cs" />
+     <Compile Include="Controllers\Catalogue2Controller.cs" />
+     <Compile Include="Controllers\CatalogueController.cs" />
+@@ -323,6 +324,7 @@
+     <Compile Include="Controllers\WarehouseTransfer_PendingController.cs" />
+     <Compile Include="Controllers\WarehouseTransfer_Pending_StoreController.cs" />
+     <Compile Include="Controllers\WorkReportController.cs" />
++    <Compile Include="Controllers\WorkReport_BillHandleController.cs" />
+     <Compile Include="Controllers\YellowLabelController.cs" />
+     <Compile Include="Controllers\ShipmentController.cs" />
+     <Compile Include="Controllers\Shipment_PickingController.cs" />
+diff --git a/SQL/CreateBillHandleLogTable.sql b/SQL/CreateBillHandleLogTable.sql
+new file mode 100644
+index 0000000..676b693
+--- /dev/null
++++ b/SQL/CreateBillHandleLogTable.sql
+@@ -0,0 +1,96 @@
++/* =====================================================================
++   BillHandleLog — 單據處理紀錄
++   資料庫：每一間公司的 CMSComp**（例如 CMSComp01）
++   用途：會報詳情「單據處理狀況」的資料來源。
++         記錄「誰、在什麼時間、對哪張單、做了什麼」。
++
++   為什麼需要這張表：
++   CHI 單據上的 Maker / Permitter / UDef1 / UDef2 / UserDef1 / UserDef2
++   只保留「最後狀態」，沒有時間戳，被下一個人覆蓋後前一個人的紀錄就消失，
++   無法統計「某人某天處理了幾張單」。
++
++   每一間公司的 CMSComp** 都要各跑一次。
++   ===================================================================== */
++
++IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.TABLES
++               WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = 'BillHandleLog')
++BEGIN
++    CREATE TABLE dbo.BillHandleLog
++    (
++        ID          BIGINT IDENTITY(1,1)  NOT NULL,
++        BillType    NVARCHAR(20)          NOT NULL,  -- ORD/PUR/STK/MOVE/ADJ/BORROW/RETURN/IMP
++        BillNo      NVARCHAR(50)          NOT NULL,
++        ActionCode  NVARCHAR(20)          NOT NULL,  -- MAKE/SUBMIT/CHECK/PICK/RECEIVE/INSPECT/COUNT/STOCKTAKE/ASSEMBLE/LOAN/GIVEBACK
++        ActionName  NVARCHAR(50)          NULL,      -- 制單/提交/覆核/挑貨/點收/驗貨/清點/盤點/組合/借出/還回
++        PersonID    NVARCHAR(50)          NULL,      -- EbpPerson.UserID（登入帳號）
++        UserName    NVARCHAR(50)          NULL,      -- EbpPerson.UserName（姓名）
++        OccurredAt  DATETIME              NOT NULL,  -- 實際處理時間
++        RowNo       INT                   NULL,      -- 明細列號（整單動作為 NULL）
++        Qty         DECIMAL(18,4)         NULL,      -- 明細數量（整單動作為 NULL）
++        Remark      NVARCHAR(200)         NULL,
++        Source      NVARCHAR(50)          NULL,      -- 來源模組代碼，例如 B0101
++        CONSTRAINT PK_BillHandleLog PRIMARY KEY CLUSTERED (ID)
++    );
++
++    ALTER TABLE dbo.BillHandleLog
++        ADD CONSTRAINT DF_BillHandleLog_OccurredAt DEFAULT (GETDATE()) FOR OccurredAt;
++
++    PRINT N'✅ 已建立 dbo.BillHandleLog';
++END
++ELSE
++BEGIN
++    PRINT N'ℹ️ dbo.BillHandleLog 已存在，略過建表';
++END
++GO
++
++/* 會報主要查詢：某人某天做了什麼 */
++IF NOT EXISTS (SELECT 1 FROM sys.indexes
++               WHERE name = 'IX_BillHandleLog_Person_Date'
++                 AND object_id = OBJECT_ID('dbo.BillHandleLog'))
++BEGIN
++    CREATE NONCLUSTERED INDEX IX_BillHandleLog_Person_Date
++        ON dbo.BillHandleLog (UserName, OccurredAt)
++        INCLUDE (BillType, BillNo, ActionCode, ActionName, PersonID);
++    PRINT N'✅ 已建立 IX_BillHandleLog_Person_Date';
++END
++GO
++
++/* 用登入帳號查（比姓名可靠，沒有同名問題） */
++IF NOT EXISTS (SELECT 1 FROM sys.indexes
++               WHERE name = 'IX_BillHandleLog_PersonID_Date'
++                 AND object_id = OBJECT_ID('dbo.BillHandleLog'))
++BEGIN
++    CREATE NONCLUSTERED INDEX IX_BillHandleLog_PersonID_Date
++        ON dbo.BillHandleLog (PersonID, OccurredAt)
++        INCLUDE (BillType, BillNo, ActionCode, ActionName, UserName);
++    PRINT N'✅ 已建立 IX_BillHandleLog_PersonID_Date';
++END
++GO
++
++/* 反查一張單的處理歷程 */
++IF NOT EXISTS (SELECT 1 FROM sys.indexes
++               WHERE name = 'IX_BillHandleLog_Bill'
++                 AND object_id = OBJECT_ID('dbo.BillHandleLog'))
++BEGIN
++    CREATE NONCLUSTERED INDEX IX_BillHandleLog_Bill
++        ON dbo.BillHandleLog (BillType, BillNo, OccurredAt);
++    PRINT N'✅ 已建立 IX_BillHandleLog_Bill';
++END
++GO
++
++/* ---------------------------------------------------------------------
++   常用查詢範例
++
++   -- 某人某天的處理狀況
++   SELECT ActionName, COUNT(DISTINCT BillType + '|' + BillNo) AS Cnt
++   FROM dbo.BillHandleLog WITH(NOLOCK)
++   WHERE UserName = N'王小明'
++     AND OccurredAt >= '20260908' AND OccurredAt < '20260909'
++   GROUP BY ActionName;
++
++   -- 一張單的處理歷程
++   SELECT OccurredAt, UserName, ActionName, RowNo, Qty, Remark
++   FROM dbo.BillHandleLog WITH(NOLOCK)
++   WHERE BillType = 'ORD' AND BillNo = 'XXXXXX'
++   ORDER BY OccurredAt;
++   --------------------------------------------------------------------- */

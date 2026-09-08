@@ -2,9 +2,32 @@
 
 本 repo 放的是「會報詳情／單據處理狀況」這個需求的定義與實作。
 
-- `docs/會報詳情_單據處理狀況_定義.md`
-  盤點 HiyasuAPI 所有把人員姓名／登入ID 寫進 CHI 單據的位置，定義處理項目與計數規則。
+## 內容
 
-- `HiyasuAPI/Controllers/WorkReport_BillHandleController.cs`
-  單據處理狀況 API。**這個檔案要複製到 HiyasuAPI 專案的 `Controllers/` 底下**
-  （HiyasuAPI 已啟用 attribute routing，放進去即可生效，不需改 WebApiConfig）。
+- `docs/會報詳情_單據處理狀況_定義.md`
+  盤點 HiyasuAPI 所有把人員姓名／登入ID 寫進 CHI 單據的位置，定義處理項目與計數規則，
+  以及本次採用的做法（在 CMS 新增 `BillHandleLog` 記錄所有處理時間戳）。
+
+- `patches/0001-billhandlelog.patch`
+  **要套用到 HiyasuAPI 的完整修改**（新增 Helper、SQL、讀取用 Controller，
+  並在 30 個處理動作後面各補一行寫 log）。套用方式：
+
+  ```bash
+  cd <HiyasuAPI 專案根目錄>
+  git checkout -b feature/bill-handle-log
+  git apply patches/0001-billhandlelog.patch
+  ```
+
+- `HiyasuAPI/`
+  patch 內新增檔案的副本，方便直接檢視：
+  - `Helpers/BillHandleLog.cs`：寫入端 Helper
+  - `Controllers/WorkReport_BillHandleController.cs`：會報讀取 API
+  - `SQL/CreateBillHandleLogTable.sql`：建表 SQL（每間公司的 CMSComp** 各跑一次）
+
+## 部署順序
+
+1. 每一間公司的 CMSComp** 執行 `CreateBillHandleLogTable.sql`
+2. 部署 HiyasuAPI
+3. 前端把「單據處理狀況」接到 `GET /api/WorkReport_BillHandle/GetDailyText`
+
+表還沒建時 Helper 會自動略過，所以 1 和 2 的順序可以對調。

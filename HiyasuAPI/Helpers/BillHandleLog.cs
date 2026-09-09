@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Configuration;
 using System.Data.SqlClient;
@@ -34,6 +34,11 @@ namespace HiyasuAPI.Helpers
         public const string BillBorrow = "BORROW";  // stkBorrowMain 借出單
         public const string BillReturn = "RETURN";  // stkReturnMain 還回單
         public const string BillImport = "IMP";     // impPurchaseMain 進口採購單
+        public const string BillPayApply = "PAYAPPLY"; // comPayApplyMainLYJ 請款/支出申請單
+        public const string BillPayment = "PAYMENT";   // comPaymentMainLYJ 付款單
+        public const string BillFund = "FUND";         // comFundMain 費用/帳款單
+        public const string BillBank = "BANK";         // accDepositDraw / accBankTransfer 銀行單據
+        public const string BillSalary = "SALARY";     // humSalaryMain 薪資單
 
         #endregion
 
@@ -50,6 +55,8 @@ namespace HiyasuAPI.Helpers
         public const string ActAssemble = "ASSEMBLE";   // 組合
         public const string ActLoan = "LOAN";           // 借出
         public const string ActGiveBack = "GIVEBACK";   // 還回
+        public const string ActSign = "SIGN";           // 簽核
+        public const string ActPay = "PAY";             // 付款／放行
 
         public static string ActionName(string actionCode)
         {
@@ -66,6 +73,8 @@ namespace HiyasuAPI.Helpers
                 case ActAssemble: return "組合";
                 case ActLoan: return "借出";
                 case ActGiveBack: return "還回";
+                case ActSign: return "簽核";
+                case ActPay: return "付款";
                 default: return actionCode ?? "";
             }
         }
@@ -82,6 +91,11 @@ namespace HiyasuAPI.Helpers
                 case BillBorrow: return "借出單";
                 case BillReturn: return "還回單";
                 case BillImport: return "進口採購單";
+                case BillPayApply: return "請款單";
+                case BillPayment: return "付款單";
+                case BillFund: return "費用單";
+                case BillBank: return "銀行單據";
+                case BillSalary: return "薪資單";
                 default: return billType ?? "";
             }
         }

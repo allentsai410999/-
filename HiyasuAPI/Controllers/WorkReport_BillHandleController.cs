@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Configuration;
 using System.Data.SqlClient;
@@ -164,25 +164,35 @@ WHERE TABLE_SCHEMA=@Schema AND TABLE_NAME=@Table AND COLUMN_NAME=@Column;";
 
         #region Helpers
 
-        private string GetUserName(string loginId)
+        /// <summary>
+        /// 依登入帳號取姓名與 PersonID。
+        /// PersonID 也要取，因為財務／審批類單據寫進 log 的是 EbpPerson.PersonID 而不是 UserID。
+        /// </summary>
+        private void GetPerson(string loginId, out string userName, out string personId)
         {
+            userName = "";
+            personId = "";
+
             var connStr = GetCMSGlobalConnStr();
-            if (string.IsNullOrWhiteSpace(connStr)) return "";
+            if (string.IsNullOrWhiteSpace(connStr)) return;
 
             try
             {
                 using (var g = new SqlConnection(connStr))
                 {
                     g.Open();
-                    return g.QueryFirstOrDefault<string>(@"
-SELECT TOP 1 ISNULL(UserName,'')
+                    var row = g.QueryFirstOrDefault(@"
+SELECT TOP 1 ISNULL(UserName,'') AS UserName, ISNULL(PersonID,'') AS PersonID
 FROM dbo.EbpPerson WITH(NOLOCK)
-WHERE REPLACE(ISNULL(UserID,''),'*','') = @id;", new { id = loginId }) ?? "";
+WHERE REPLACE(ISNULL(UserID,''),'*','') = @id;", new { id = loginId });
+
+                    if (row == null) return;
+                    userName = ((string)row.UserName ?? "").Trim();
+                    personId = ((string)row.PersonID ?? "").Trim();
                 }
             }
             catch
             {
-                return "";
             }
         }
 
@@ -399,15 +409,16 @@ ORDER BY OccurredAt;", new { billNo, billType }, commandTimeout: 30).ToList();
                 userName = (userName ?? "").Trim();
                 result.LoginId = loginId;
 
-                if (userName.Length == 0)
+                string personId = "";
+                if (loginId.Length > 0)
                 {
-                    if (loginId.Length == 0)
-                        return result.Fail("loginId is required");
-                    userName = GetUserName(loginId);
+                    string nameFromDb;
+                    GetPerson(loginId, out nameFromDb, out personId);
+                    if (userName.Length == 0) userName = nameFromDb;
                 }
 
                 if (userName.Length == 0 && loginId.Length == 0)
-                    return result.Fail("找不到人員姓名（EbpPerson.UserName）");
+                    return result.Fail("loginId is required");
 
                 result.UserName = userName;
 
@@ -427,7 +438,7 @@ ORDER BY OccurredAt;", new { billNo, billType }, commandTimeout: 30).ToList();
 
                         if (firstAt.HasValue && day.Date >= firstAt.Value.Date)
                         {
-                            LoadFromBillHandleLog(cms, result, day, loginId, userName);
+                            LoadFromBillHandleLog(cms, result, day, loginId, personId, userName);
                             return result;
                         }
                     }
@@ -443,11 +454,12 @@ ORDER BY OccurredAt;", new { billNo, billType }, commandTimeout: 30).ToList();
         }
 
         /// <summary>主要來源：BillHandleLog。</summary>
-        private void LoadFromBillHandleLog(SqlConnection cms, DailyResult result, DateTime day, string loginId, string userName)
+        private void LoadFromBillHandleLog(SqlConnection cms, DailyResult result, DateTime day, string loginId, string personId, string userName)
         {
             result.Source = "BillHandleLog";
 
-            // 姓名與登入帳號任一相符即算（帳號比對可避開同名同姓）
+            // 姓名、登入帳號、PersonID 任一相符即算。
+            // 倉儲類寫入的是 UserID，財務／審批類寫入的是 PersonID，兩種都要比。
             var rows = cms.Query<LogRow>(@"
 SELECT ISNULL(BillType,'') AS BillType,
        LTRIM(RTRIM(ISNULL(BillNo,''))) AS BillNo,
@@ -459,9 +471,10 @@ WHERE OccurredAt >= @from
   AND (
         (@userName <> '' AND LTRIM(RTRIM(ISNULL(UserName,''))) = @userName)
      OR (@loginId  <> '' AND LTRIM(RTRIM(ISNULL(PersonID,''))) = @loginId)
+     OR (@personId <> '' AND LTRIM(RTRIM(ISNULL(PersonID,''))) = @personId)
       )
 ORDER BY OccurredAt;",
-                new { from = day.Date, to = day.Date.AddDays(1), userName, loginId },
+                new { from = day.Date, to = day.Date.AddDays(1), userName, loginId, personId },
                 commandTimeout: 30).ToList();
 
             Fill(result, rows.Select(x => new BillHandleDto

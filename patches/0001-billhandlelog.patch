@@ -1,3 +1,61 @@
+diff --git a/Controllers/ApprovalFlowCashController.cs b/Controllers/ApprovalFlowCashController.cs
+index 157ca26..c7fab70 100644
+--- a/Controllers/ApprovalFlowCashController.cs
++++ b/Controllers/ApprovalFlowCashController.cs
+@@ -619,6 +619,10 @@ INSERT INTO dbo.comPayApplySubLYJ (
+             var ctrl = new ApprovalFlowCashController();
+             AttachWorkPhotosToBill(ctrl, cnChi, comp, billNo, applyBillNo);
+ 
++            // 單上的 Maker 是申請人，處理項目算「制單」
++            BillHandleLog.Write(comp, BillHandleLog.BillPayApply, applyBillNo,
++                BillHandleLog.ActMake, applicantPersonId, applicantName, "F02");
++
+             resultMsg = "已生成：申請單 " + applyBillNo;
+         }
+ 
+diff --git a/Controllers/ApprovalFlowChargeController.cs b/Controllers/ApprovalFlowChargeController.cs
+index a9cce52..fb7232a 100644
+--- a/Controllers/ApprovalFlowChargeController.cs
++++ b/Controllers/ApprovalFlowChargeController.cs
+@@ -1208,6 +1208,18 @@ INSERT INTO dbo.comCostSub (
+ 
+             // 已移除自動寫入留言日誌
+ 
++            // 單上的 Maker 是申請人，處理項目算「制單」
++            if (!string.IsNullOrEmpty(costBillNo))
++            {
++                BillHandleLog.Write(comp, BillHandleLog.BillFund, costBillNo,
++                    BillHandleLog.ActMake, applicantPersonId, applicantName, "F03");
++            }
++            if (!string.IsNullOrEmpty(fundBillNo))
++            {
++                BillHandleLog.Write(comp, BillHandleLog.BillPayment, fundBillNo,
++                    BillHandleLog.ActMake, applicantPersonId, applicantName, "F03");
++            }
++
+             resultMsg = "已生成：" + (string.IsNullOrEmpty(costBillNo) ? "" : ("費用單 " + costBillNo)) + (string.IsNullOrEmpty(fundBillNo) ? "" : ("，付款單 " + fundBillNo));
+         }
+     }
+diff --git a/Controllers/ApprovalFlowExpenseController.cs b/Controllers/ApprovalFlowExpenseController.cs
+index efb10a6..e41d529 100644
+--- a/Controllers/ApprovalFlowExpenseController.cs
++++ b/Controllers/ApprovalFlowExpenseController.cs
+@@ -1440,6 +1440,15 @@ WHERE AccID = @AccID;", new { Amt = totalAmount, AccID = accBankId });
+             }
+             catch { }
+ 
++            // 單上的 Maker 是申請人，處理項目算「制單」
++            BillHandleLog.Write(comp, BillHandleLog.BillPayApply, applyBillNo,
++                BillHandleLog.ActMake, applicantPersonId, applicantName, "F01");
++            if (!string.IsNullOrEmpty(paymentBillNo))
++            {
++                BillHandleLog.Write(comp, BillHandleLog.BillPayment, paymentBillNo,
++                    BillHandleLog.ActMake, applicantPersonId, applicantName, "F01");
++            }
++
+             resultMsg = "已生成：申請單 " + applyBillNo + (string.IsNullOrEmpty(paymentBillNo) ? "" : ("，付款單 " + paymentBillNo));
+         }
+     }
 diff --git a/Controllers/ApprovalFlow_S03Controller.cs b/Controllers/ApprovalFlow_S03Controller.cs
 index 17f33bb..90f3042 100644
 --- a/Controllers/ApprovalFlow_S03Controller.cs
@@ -95,6 +153,155 @@ index 5a576cd..7fc97d2 100644
                      return JsonOk(new { ok = true, ReturnNO = returnNo });
                  }
              }
+diff --git a/Controllers/BankLoanController.cs b/Controllers/BankLoanController.cs
+index 822034d..bf20d7f 100644
+--- a/Controllers/BankLoanController.cs
++++ b/Controllers/BankLoanController.cs
+@@ -6,6 +6,7 @@ using System.Data.SqlClient;
+ using System.Globalization;
+ using System.Linq;
+ using System.Web.Http;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -849,6 +850,9 @@ WHERE AccID = @AccID;";
+                             if (balanceUpdateRows <= 0) throw new Exception("accBankAccount 找不到 AccID=" + accId + "（comp=" + comp + "）");
+ 
+                             tx.Commit();
++                            BillHandleLog.Write(req.Comp, BillHandleLog.BillBank, depositDrawNo,
++                                BillHandleLog.ActMake, req.Id, req.UserName, "C0303");
++
+                             return Ok(new { ok = true, msg = "提款存檔成功", billNo = depositDrawNo });
+                         }
+                         catch
+diff --git a/Controllers/BankingController.cs b/Controllers/BankingController.cs
+index b5bcecc..c5c6b38 100644
+--- a/Controllers/BankingController.cs
++++ b/Controllers/BankingController.cs
+@@ -5,6 +5,7 @@ using System.Data.SqlClient;
+ using System.Linq;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -547,6 +548,9 @@ WHERE AccID = @AccID;
+                         recalcWarn = "已存檔，但觸發銀行餘額重算失敗: " + exRecalc.Message;
+                     }
+ 
++                    BillHandleLog.Write(req.Comp, BillHandleLog.BillBank, depositDrawNo,
++                        BillHandleLog.ActMake, req.Id, req.UserName, "C0302");
++
+                     return Ok(new
+                     {
+                         ok = true,
+@@ -703,6 +707,9 @@ WHERE AccID = @AccID;
+ 
+                             tran.Commit();
+ 
++                            BillHandleLog.Write(req.Comp, BillHandleLog.BillBank, depositDrawNo,
++                                BillHandleLog.ActMake, req.Id, req.UserName, "C0302");
++
+                             return Ok(new
+                             {
+                                 ok = true,
+@@ -876,6 +883,9 @@ WHERE AccID = @AccID;
+ 
+                             tran.Commit();
+ 
++                            BillHandleLog.Write(req.Comp, BillHandleLog.BillBank, transferNo,
++                                BillHandleLog.ActMake, req.Id, req.UserName, "C0302");
++
+                             return Ok(new
+                             {
+                                 ok = true,
+@@ -1126,6 +1136,11 @@ SELECT ISNULL(EndBalance, 0) AS EndBalance FROM dbo.accBankAccount WITH (NOLOCK)
+                     }
+                 }
+ 
++                BillHandleLog.Write(req.SellComp, BillHandleLog.BillBank, sellBillNo,
++                    BillHandleLog.ActMake, req.Id, req.UserName, "C0302");
++                BillHandleLog.Write(req.BuyComp, BillHandleLog.BillBank, buyBillNo,
++                    BillHandleLog.ActMake, req.Id, req.UserName, "C0302");
++
+                 return Ok(new
+                 {
+                     ok = true,
+diff --git a/Controllers/CardPaymentController.cs b/Controllers/CardPaymentController.cs
+index fb3910e..270ba10 100644
+--- a/Controllers/CardPaymentController.cs
++++ b/Controllers/CardPaymentController.cs
+@@ -5,6 +5,7 @@ using System.Data.SqlClient;
+ using System.Linq;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ using System.IO;
+ using System.IO.Compression;
+ 
+@@ -435,6 +436,16 @@ INSERT INTO dbo.comPayApplySubLYJ (
+ 
+                             tran.Commit();
+ 
++                            // 請款單與付款單都是同一人制單即覆核（Maker/Permitter 都是本人）
++                            BillHandleLog.Write(req.Comp, BillHandleLog.BillPayApply, applyBillNo,
++                                BillHandleLog.ActMake, req.LoginId, req.UserName, "C030501");
++                            BillHandleLog.Write(req.Comp, BillHandleLog.BillPayApply, applyBillNo,
++                                BillHandleLog.ActCheck, req.LoginId, req.UserName, "C030501");
++                            BillHandleLog.Write(req.Comp, BillHandleLog.BillPayment, billNo,
++                                BillHandleLog.ActMake, req.LoginId, req.UserName, "C030501");
++                            BillHandleLog.Write(req.Comp, BillHandleLog.BillPayment, billNo,
++                                BillHandleLog.ActCheck, req.LoginId, req.UserName, "C030501");
++
+                             return Ok(new { ok = true, msg = "存檔成功", billNo, applyBillNo });
+                         }
+                         catch (Exception ex)
+diff --git a/Controllers/CashFlowController.cs b/Controllers/CashFlowController.cs
+index 97f5c9b..263d595 100644
+--- a/Controllers/CashFlowController.cs
++++ b/Controllers/CashFlowController.cs
+@@ -7,6 +7,7 @@ using System.Globalization;
+ using System.Linq;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -1389,6 +1390,9 @@ WHERE AccID = @AccID;
+                     
+                     if (affectedSub > 0)
+                     {
++                        BillHandleLog.Write(request.Comp, BillHandleLog.BillPayment, request.BillNo,
++                            BillHandleLog.ActPay, permitterId, permitter, "C0301");
++
+                         return Ok(new { 
+                             success = true, 
+                             message = "付款確認成功", 
+diff --git a/Controllers/CollectionReceiptController.cs b/Controllers/CollectionReceiptController.cs
+index bec7325..981c6ed 100644
+--- a/Controllers/CollectionReceiptController.cs
++++ b/Controllers/CollectionReceiptController.cs
+@@ -5,6 +5,7 @@ using System.Data.SqlClient;
+ using System.Linq;
+ using System.Web.Http;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -343,6 +344,9 @@ WHERE AccID = @AccID;
+ 
+                             tran.Commit();
+ 
++                            BillHandleLog.Write(req.Comp, BillHandleLog.BillBank, depositDrawNo,
++                                BillHandleLog.ActMake, req.Id, req.UserName, "C030502");
++
+                             return Ok(new
+                             {
+                                 ok = true,
 diff --git a/Controllers/DomesticOrderController.cs b/Controllers/DomesticOrderController.cs
 index a42680e..8470df1 100644
 --- a/Controllers/DomesticOrderController.cs
@@ -332,6 +539,50 @@ index cc41ea6..2a20075 100644
                          return Ok(new { ok = true, msg = "簽回成功" });
                      }
                      return Ok(new { ok = false, msg = "找不到單據或更新失敗" });
+diff --git a/Controllers/PayrollApprovalController.cs b/Controllers/PayrollApprovalController.cs
+index 28e92ce..0d6db1c 100644
+--- a/Controllers/PayrollApprovalController.cs
++++ b/Controllers/PayrollApprovalController.cs
+@@ -9,6 +9,7 @@ using System.Web.Configuration;
+ using System.Web.Http;
+ using System.Web.Script.Serialization;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -659,6 +660,9 @@ WHERE ID = @id;
+                             var updated = string.Join(";", names);
+                             cn.Execute("UPDATE dbo.humSalaryMain SET UsrDef1=@val WHERE BillNo=@billNo;",
+                                 new { val = updated, billNo = billNo });
++
++                            BillHandleLog.Write(req.Comp, BillHandleLog.BillSalary, billNo,
++                                BillHandleLog.ActSign, req.LoginId, approverName, "C0803");
+                         }
+                     }
+                 }
+diff --git a/Controllers/PayrollPaymentController.cs b/Controllers/PayrollPaymentController.cs
+index 2892292..3793b33 100644
+--- a/Controllers/PayrollPaymentController.cs
++++ b/Controllers/PayrollPaymentController.cs
+@@ -9,6 +9,7 @@ using System.Web.Configuration;
+ using System.Web.Http;
+ using System.Web.Script.Serialization;
+ using Dapper;
++using HiyasuAPI.Helpers;
+ 
+ namespace HiyasuAPI.Controllers
+ {
+@@ -694,6 +695,9 @@ SET HasCheck = 1, Permitter = @name, PermitterID = @pid
+ WHERE BillNo = @billNo;
+ ", new { name = permitterName, pid = permitterId, billNo = billNo });
+                         released.Add(billNo);
++
++                        BillHandleLog.Write(req.Comp, BillHandleLog.BillSalary, billNo,
++                            BillHandleLog.ActPay, req.LoginId, releaserName, "C0804");
+                     }
+                 }
+ 
 diff --git a/Controllers/Purchas_InspectionController.cs b/Controllers/Purchas_InspectionController.cs
 index 3129079..744a6eb 100644
 --- a/Controllers/Purchas_InspectionController.cs
@@ -829,11 +1080,11 @@ index 0112756..cb7957d 100644
              }
 diff --git a/Controllers/WorkReport_BillHandleController.cs b/Controllers/WorkReport_BillHandleController.cs
 new file mode 100644
-index 0000000..093f8c5
+index 0000000..a4c63f6
 --- /dev/null
 +++ b/Controllers/WorkReport_BillHandleController.cs
-@@ -0,0 +1,594 @@
-+using System;
+@@ -0,0 +1,607 @@
++﻿using System;
 +using System.Collections.Generic;
 +using System.Configuration;
 +using System.Data.SqlClient;
@@ -999,25 +1250,35 @@ index 0000000..093f8c5
 +
 +        #region Helpers
 +
-+        private string GetUserName(string loginId)
++        /// <summary>
++        /// 依登入帳號取姓名與 PersonID。
++        /// PersonID 也要取，因為財務／審批類單據寫進 log 的是 EbpPerson.PersonID 而不是 UserID。
++        /// </summary>
++        private void GetPerson(string loginId, out string userName, out string personId)
 +        {
++            userName = "";
++            personId = "";
++
 +            var connStr = GetCMSGlobalConnStr();
-+            if (string.IsNullOrWhiteSpace(connStr)) return "";
++            if (string.IsNullOrWhiteSpace(connStr)) return;
 +
 +            try
 +            {
 +                using (var g = new SqlConnection(connStr))
 +                {
 +                    g.Open();
-+                    return g.QueryFirstOrDefault<string>(@"
-+SELECT TOP 1 ISNULL(UserName,'')
++                    var row = g.QueryFirstOrDefault(@"
++SELECT TOP 1 ISNULL(UserName,'') AS UserName, ISNULL(PersonID,'') AS PersonID
 +FROM dbo.EbpPerson WITH(NOLOCK)
-+WHERE REPLACE(ISNULL(UserID,''),'*','') = @id;", new { id = loginId }) ?? "";
++WHERE REPLACE(ISNULL(UserID,''),'*','') = @id;", new { id = loginId });
++
++                    if (row == null) return;
++                    userName = ((string)row.UserName ?? "").Trim();
++                    personId = ((string)row.PersonID ?? "").Trim();
 +                }
 +            }
 +            catch
 +            {
-+                return "";
 +            }
 +        }
 +
@@ -1234,15 +1495,16 @@ index 0000000..093f8c5
 +                userName = (userName ?? "").Trim();
 +                result.LoginId = loginId;
 +
-+                if (userName.Length == 0)
++                string personId = "";
++                if (loginId.Length > 0)
 +                {
-+                    if (loginId.Length == 0)
-+                        return result.Fail("loginId is required");
-+                    userName = GetUserName(loginId);
++                    string nameFromDb;
++                    GetPerson(loginId, out nameFromDb, out personId);
++                    if (userName.Length == 0) userName = nameFromDb;
 +                }
 +
 +                if (userName.Length == 0 && loginId.Length == 0)
-+                    return result.Fail("找不到人員姓名（EbpPerson.UserName）");
++                    return result.Fail("loginId is required");
 +
 +                result.UserName = userName;
 +
@@ -1262,7 +1524,7 @@ index 0000000..093f8c5
 +
 +                        if (firstAt.HasValue && day.Date >= firstAt.Value.Date)
 +                        {
-+                            LoadFromBillHandleLog(cms, result, day, loginId, userName);
++                            LoadFromBillHandleLog(cms, result, day, loginId, personId, userName);
 +                            return result;
 +                        }
 +                    }
@@ -1278,11 +1540,12 @@ index 0000000..093f8c5
 +        }
 +
 +        /// <summary>主要來源：BillHandleLog。</summary>
-+        private void LoadFromBillHandleLog(SqlConnection cms, DailyResult result, DateTime day, string loginId, string userName)
++        private void LoadFromBillHandleLog(SqlConnection cms, DailyResult result, DateTime day, string loginId, string personId, string userName)
 +        {
 +            result.Source = "BillHandleLog";
 +
-+            // 姓名與登入帳號任一相符即算（帳號比對可避開同名同姓）
++            // 姓名、登入帳號、PersonID 任一相符即算。
++            // 倉儲類寫入的是 UserID，財務／審批類寫入的是 PersonID，兩種都要比。
 +            var rows = cms.Query<LogRow>(@"
 +SELECT ISNULL(BillType,'') AS BillType,
 +       LTRIM(RTRIM(ISNULL(BillNo,''))) AS BillNo,
@@ -1294,9 +1557,10 @@ index 0000000..093f8c5
 +  AND (
 +        (@userName <> '' AND LTRIM(RTRIM(ISNULL(UserName,''))) = @userName)
 +     OR (@loginId  <> '' AND LTRIM(RTRIM(ISNULL(PersonID,''))) = @loginId)
++     OR (@personId <> '' AND LTRIM(RTRIM(ISNULL(PersonID,''))) = @personId)
 +      )
 +ORDER BY OccurredAt;",
-+                new { from = day.Date, to = day.Date.AddDays(1), userName, loginId },
++                new { from = day.Date, to = day.Date.AddDays(1), userName, loginId, personId },
 +                commandTimeout: 30).ToList();
 +
 +            Fill(result, rows.Select(x => new BillHandleDto
@@ -1429,11 +1693,11 @@ index 0000000..093f8c5
 +}
 diff --git a/Helpers/BillHandleLog.cs b/Helpers/BillHandleLog.cs
 new file mode 100644
-index 0000000..bb1a210
+index 0000000..161084b
 --- /dev/null
 +++ b/Helpers/BillHandleLog.cs
-@@ -0,0 +1,249 @@
-+using System;
+@@ -0,0 +1,263 @@
++﻿using System;
 +using System.Collections.Concurrent;
 +using System.Configuration;
 +using System.Data.SqlClient;
@@ -1469,6 +1733,11 @@ index 0000000..bb1a210
 +        public const string BillBorrow = "BORROW";  // stkBorrowMain 借出單
 +        public const string BillReturn = "RETURN";  // stkReturnMain 還回單
 +        public const string BillImport = "IMP";     // impPurchaseMain 進口採購單
++        public const string BillPayApply = "PAYAPPLY"; // comPayApplyMainLYJ 請款/支出申請單
++        public const string BillPayment = "PAYMENT";   // comPaymentMainLYJ 付款單
++        public const string BillFund = "FUND";         // comFundMain 費用/帳款單
++        public const string BillBank = "BANK";         // accDepositDraw / accBankTransfer 銀行單據
++        public const string BillSalary = "SALARY";     // humSalaryMain 薪資單
 +
 +        #endregion
 +
@@ -1485,6 +1754,8 @@ index 0000000..bb1a210
 +        public const string ActAssemble = "ASSEMBLE";   // 組合
 +        public const string ActLoan = "LOAN";           // 借出
 +        public const string ActGiveBack = "GIVEBACK";   // 還回
++        public const string ActSign = "SIGN";           // 簽核
++        public const string ActPay = "PAY";             // 付款／放行
 +
 +        public static string ActionName(string actionCode)
 +        {
@@ -1501,6 +1772,8 @@ index 0000000..bb1a210
 +                case ActAssemble: return "組合";
 +                case ActLoan: return "借出";
 +                case ActGiveBack: return "還回";
++                case ActSign: return "簽核";
++                case ActPay: return "付款";
 +                default: return actionCode ?? "";
 +            }
 +        }
@@ -1517,6 +1790,11 @@ index 0000000..bb1a210
 +                case BillBorrow: return "借出單";
 +                case BillReturn: return "還回單";
 +                case BillImport: return "進口採購單";
++                case BillPayApply: return "請款單";
++                case BillPayment: return "付款單";
++                case BillFund: return "費用單";
++                case BillBank: return "銀行單據";
++                case BillSalary: return "薪資單";
 +                default: return billType ?? "";
 +            }
 +        }
@@ -1704,11 +1982,11 @@ index 284d0f1..3c9c712 100644
      <Compile Include="Controllers\Shipment_PickingController.cs" />
 diff --git a/SQL/CreateBillHandleLogTable.sql b/SQL/CreateBillHandleLogTable.sql
 new file mode 100644
-index 0000000..676b693
+index 0000000..cce5178
 --- /dev/null
 +++ b/SQL/CreateBillHandleLogTable.sql
 @@ -0,0 +1,96 @@
-+/* =====================================================================
++﻿/* =====================================================================
 +   BillHandleLog — 單據處理紀錄
 +   資料庫：每一間公司的 CMSComp**（例如 CMSComp01）
 +   用途：會報詳情「單據處理狀況」的資料來源。

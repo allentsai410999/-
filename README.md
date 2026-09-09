@@ -24,7 +24,11 @@
   - `Controllers/WorkReport_BillHandleController.cs`：會報讀取 API
   - `SQL/CreateBillHandleLogTable.sql`：建表 SQL（每間公司的 CMSComp** 各跑一次）
 
-- `frontend/bill_handle_section.dart`
+**每日會報是一張審批單（ApprovalFlow），不是寫死的畫面**——欄位名稱存在
+`CMSGlobal.dbo.ApprovalFlow`，值存在 `CMSComp**.dbo.ApprovalFlow` 的 `NoteValue1~12`。
+所以接法是後端在表單開啟時把「單據處理狀況」的值帶進去，**前端不用改**（見 patch）。
+
+- `frontend/bill_handle_section.dart`（選用）
   前端可直接放進會報詳情頁的 Flutter 元件（含 service 與 model），
   照 `hiyasu_frontend` 現有慣例寫的（`AppConfig.apiBaseUrl`、`SessionStorageService`、Bearer token）。
   用法：
@@ -42,7 +46,8 @@
 
 1. 每一間公司的 CMSComp** 執行 `CreateBillHandleLogTable.sql`
 2. 部署 HiyasuAPI
-3. 前端把「單據處理狀況」接到 `GET /api/WorkReport_BillHandle/GetDailyText`
-   （可直接用 `frontend/bill_handle_section.dart`）
+3. 每日會報的「單據處理狀況」會由後端自動帶入，前端不需異動。
+   欄位名稱若不叫「單據處理狀況」，用 Web.config 的
+   `BillHandleAutoFillFieldLabels` 指定（逗號分隔）。
 
 表還沒建時 Helper 會自動略過，所以 1 和 2 的順序可以對調。

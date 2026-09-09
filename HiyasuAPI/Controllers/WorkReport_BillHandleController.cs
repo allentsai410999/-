@@ -36,12 +36,6 @@ namespace HiyasuAPI.Controllers
 
         #region Connection Helpers
 
-        private string GetCMSGlobalConnStr()
-        {
-            var cs = ConfigurationManager.ConnectionStrings["CMSGlobal"];
-            return cs == null ? "" : cs.ConnectionString;
-        }
-
         private string GetCMSCompConnStr(string comp)
         {
             var cs = ConfigurationManager.ConnectionStrings["CMSComp" + NormalizeComp(comp)];
@@ -103,14 +97,6 @@ WHERE TABLE_SCHEMA=@Schema AND TABLE_NAME=@Table AND COLUMN_NAME=@Column;";
             public string OccurredAt { get; set; }
         }
 
-        private class LogRow
-        {
-            public string BillType { get; set; }
-            public string BillNo { get; set; }
-            public string ActionCode { get; set; }
-            public DateTime OccurredAt { get; set; }
-        }
-
         private class LegacyLogRow
         {
             public string BillNo { get; set; }
@@ -163,38 +149,6 @@ WHERE TABLE_SCHEMA=@Schema AND TABLE_NAME=@Table AND COLUMN_NAME=@Column;";
         #endregion
 
         #region Helpers
-
-        /// <summary>
-        /// 依登入帳號取姓名與 PersonID。
-        /// PersonID 也要取，因為財務／審批類單據寫進 log 的是 EbpPerson.PersonID 而不是 UserID。
-        /// </summary>
-        private void GetPerson(string loginId, out string userName, out string personId)
-        {
-            userName = "";
-            personId = "";
-
-            var connStr = GetCMSGlobalConnStr();
-            if (string.IsNullOrWhiteSpace(connStr)) return;
-
-            try
-            {
-                using (var g = new SqlConnection(connStr))
-                {
-                    g.Open();
-                    var row = g.QueryFirstOrDefault(@"
-SELECT TOP 1 ISNULL(UserName,'') AS UserName, ISNULL(PersonID,'') AS PersonID
-FROM dbo.EbpPerson WITH(NOLOCK)
-WHERE REPLACE(ISNULL(UserID,''),'*','') = @id;", new { id = loginId });
-
-                    if (row == null) return;
-                    userName = ((string)row.UserName ?? "").Trim();
-                    personId = ((string)row.PersonID ?? "").Trim();
-                }
-            }
-            catch
-            {
-            }
-        }
 
         /// <summary>接受 yyyyMMdd 或 yyyy-MM-dd，回傳當日 00:00。</summary>
         private static bool TryParseDate(string date, out DateTime day)
@@ -318,7 +272,7 @@ WHERE BillNO IN @nos;", new { nos = billNos }, commandTimeout: 30);
             string text;
             if (r.Total == 0)
             {
-                text = "當日沒有處理到的單據";
+                text = BillHandleSummary.EmptyText;
             }
             else
             {
@@ -413,7 +367,7 @@ ORDER BY OccurredAt;", new { billNo, billType }, commandTimeout: 30).ToList();
                 if (loginId.Length > 0)
                 {
                     string nameFromDb;
-                    GetPerson(loginId, out nameFromDb, out personId);
+                    BillHandleSummary.GetPerson(loginId, out nameFromDb, out personId);
                     if (userName.Length == 0) userName = nameFromDb;
                 }
 
@@ -438,7 +392,7 @@ ORDER BY OccurredAt;", new { billNo, billType }, commandTimeout: 30).ToList();
 
                         if (firstAt.HasValue && day.Date >= firstAt.Value.Date)
                         {
-                            LoadFromBillHandleLog(cms, result, day, loginId, personId, userName);
+                            LoadFromBillHandleLog(result, comp, day, loginId, personId, userName);
                             return result;
                         }
                     }
@@ -453,39 +407,32 @@ ORDER BY OccurredAt;", new { billNo, billType }, commandTimeout: 30).ToList();
             }
         }
 
-        /// <summary>主要來源：BillHandleLog。</summary>
-        private void LoadFromBillHandleLog(SqlConnection cms, DailyResult result, DateTime day, string loginId, string personId, string userName)
+        /// <summary>主要來源：BillHandleLog（計算與每日會報自動帶入共用 BillHandleSummary）。</summary>
+        private void LoadFromBillHandleLog(DailyResult result, string comp, DateTime day, string loginId, string personId, string userName)
         {
             result.Source = "BillHandleLog";
 
-            // 姓名、登入帳號、PersonID 任一相符即算。
-            // 倉儲類寫入的是 UserID，財務／審批類寫入的是 PersonID，兩種都要比。
-            var rows = cms.Query<LogRow>(@"
-SELECT ISNULL(BillType,'') AS BillType,
-       LTRIM(RTRIM(ISNULL(BillNo,''))) AS BillNo,
-       ISNULL(ActionCode,'') AS ActionCode,
-       OccurredAt
-FROM dbo.BillHandleLog WITH(NOLOCK)
-WHERE OccurredAt >= @from
-  AND OccurredAt < @to
-  AND (
-        (@userName <> '' AND LTRIM(RTRIM(ISNULL(UserName,''))) = @userName)
-     OR (@loginId  <> '' AND LTRIM(RTRIM(ISNULL(PersonID,''))) = @loginId)
-     OR (@personId <> '' AND LTRIM(RTRIM(ISNULL(PersonID,''))) = @personId)
-      )
-ORDER BY OccurredAt;",
-                new { from = day.Date, to = day.Date.AddDays(1), userName, loginId, personId },
-                commandTimeout: 30).ToList();
+            var summary = BillHandleSummary.GetDaily(comp, loginId, personId, userName, day);
 
-            Fill(result, rows.Select(x => new BillHandleDto
+            result.Bills = summary.Items.Select(x => new BillHandleDto
             {
-                BillNo = (x.BillNo ?? "").Trim(),
-                BillType = (x.BillType ?? "").Trim(),
-                BillTypeName = BillHandleLog.BillTypeName(x.BillType),
-                ActionCode = (x.ActionCode ?? "").Trim(),
-                ActionName = BillHandleLog.ActionName(x.ActionCode),
-                OccurredAt = x.OccurredAt.ToString("yyyy-MM-dd HH:mm:ss")
-            }));
+                BillNo = x.BillNo,
+                BillType = x.BillType,
+                BillTypeName = x.BillTypeName,
+                ActionCode = x.ActionCode,
+                ActionName = x.ActionName,
+                OccurredAt = x.OccurredAt
+            }).ToList();
+
+            result.Actions = summary.Actions.Select(x => new ActionCountDto
+            {
+                Code = x.Code,
+                Name = x.Name,
+                Count = x.Count
+            }).ToList();
+
+            result.Total = summary.Total;
+            result.Ok = true;
         }
 
         /// <summary>BillHandleLog 上線前的日期才用：舊的 ShippingStatusLog。</summary>

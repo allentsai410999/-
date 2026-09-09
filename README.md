@@ -24,10 +24,25 @@
   - `Controllers/WorkReport_BillHandleController.cs`：會報讀取 API
   - `SQL/CreateBillHandleLogTable.sql`：建表 SQL（每間公司的 CMSComp** 各跑一次）
 
+- `frontend/bill_handle_section.dart`
+  前端可直接放進會報詳情頁的 Flutter 元件（含 service 與 model），
+  照 `hiyasu_frontend` 現有慣例寫的（`AppConfig.apiBaseUrl`、`SessionStorageService`、Bearer token）。
+  用法：
+
+  ```dart
+  BillHandleSection(
+    date: reportDate,          // 會報日期 yyyyMMdd
+    loginId: reporterLoginId,  // 該筆會報「回報人」的登入帳號
+  )
+  ```
+
+  ⚠️ `loginId` 要傳被查詢的那個人，不是當前登入者——主管看別人的會報時傳錯會查到自己。
+
 ## 部署順序
 
 1. 每一間公司的 CMSComp** 執行 `CreateBillHandleLogTable.sql`
 2. 部署 HiyasuAPI
 3. 前端把「單據處理狀況」接到 `GET /api/WorkReport_BillHandle/GetDailyText`
+   （可直接用 `frontend/bill_handle_section.dart`）
 
 表還沒建時 Helper 會自動略過，所以 1 和 2 的順序可以對調。

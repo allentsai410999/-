@@ -10,7 +10,7 @@
 
 - `patches/0001-billhandlelog.patch`
   **要套用到 HiyasuAPI 的完整修改**（新增 Helper、SQL、讀取用 Controller，
-  並在 49 個處理動作後面各補一行寫 log）。套用方式：
+  並在 69 個處理動作後面各補一行寫 log）。套用方式：
 
   ```bash
   cd <HiyasuAPI 專案根目錄>
